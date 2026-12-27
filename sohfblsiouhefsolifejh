@@ -224,42 +224,136 @@ pcall(function()
 end)
 -- The glass effect belongs to the window. It never creates world objects.
 local function createBackdrop(frame)
-    local self = { Instances = {} }
-    local blur
+    local self = {Instances={}}
+    local run = game:GetService("RunService")
+    local key = "MenuGlass_" .. tostring(self)
+    local mask, effect, bound, dead
+    local pieces, offsets = {}, {}
+    local prevPos, prevSize, prevViewport, prevFov, prevCam, prevZ, prevScale
     local function release()
-        if blur then blur:Destroy() end
-        blur, self.Instances.Blur = nil, nil
+        if bound then pcall(function() run:UnbindFromRenderStep(key) end) end
+        if mask then mask:Destroy() end
+        if effect then effect:Destroy() end
+        mask,effect,bound,self.Instances.Blur,prevCam=nil,nil,nil,nil,nil
+        table.clear(pieces)
     end
-    local function refresh(active, value)
-        if not blur then
-            blur = Instance.new("UIBlur")
-            blur.Name = "MenuBackdrop"
-            blur.Enabled = false
-            blur.Color = Color3.new(1,1,1)
-            blur.Parent = frame
+    local function box(i,x,y,z,w,h,disc)
+        local part=pieces[i]
+        offsets[i]=CFrame.new(x,y,-z)
+        if disc then
+            offsets[i]=offsets[i]*CFrame.Angles(0,math.pi/2,0)
+            part.Size=Vector3.new(.002,h,w)
+        else
+            part.Size=Vector3.new(math.max(.001,w),math.max(.001,h),.002)
         end
-        if active then
-            local strength = Enum.UIBlurStrength
-            blur.Strength = value <= 10 and strength.Light or (value <= 20 and strength.Medium or strength.Heavy)
-            blur.Transparency = (40 - value) * .009
-        end
-        blur.Enabled = active
-        self.Instances.Blur = blur
     end
-    local available = true
-    function self.set(active, amount)
-        local k = math.clamp(tonumber(amount) or 0, 0, 40)
-        local on = active and k > 0
-        if available and (on or blur) and not pcall(refresh, on, k) then
+    local function sync()
+        local cam=workspace.CurrentCamera
+        local size,pos=frame.AbsoluteSize,frame.AbsolutePosition
+        local root=frame:FindFirstAncestorOfClass("ScreenGui")
+        if not cam or not root or not root.Enabled or not frame.Visible or size.X<4 or size.Y<4 or cam.ViewportSize.Y<2 then
+            effect.Enabled=false
+            mask.Parent=nil
+            return
+        end
+        local z=math.max(.52,math.abs(cam.NearPlaneZ)+.025)
+        local scaler=frame:FindFirstChildOfClass("UIScale")
+        local scale=scaler and scaler.Scale or 1
+        if pos~=prevPos or size~=prevSize or cam~=prevCam or cam.ViewportSize~=prevViewport or cam.FieldOfView~=prevFov or z~=prevZ or scale~=prevScale then
+            local function project(p)
+                local ray=cam:ScreenPointToRay(p.X,p.Y)
+                local d=cam.CFrame:VectorToObjectSpace(ray.Direction)
+                return d*(-z/d.Z)
+            end
+            local a,b=project(pos),project(pos+size)
+            local w,h=b.X-a.X,a.Y-b.Y
+            local x,y=(a.X+b.X)/2,(a.Y+b.Y)/2
+            local r=math.min(14*scale*w/size.X,w*.49,h*.49)
+            box(1,x,y,z,w-2*r,h)
+            box(2,x,y,z,w,h-2*r)
+            for i=0,3 do
+                box(i+3,x+(i%2==0 and -1 or 1)*(w/2-r),y+(i<2 and -1 or 1)*(h/2-r),z,2*r,2*r,true)
+            end
+            prevCam,prevPos,prevSize,prevViewport,prevFov,prevZ,prevScale=cam,pos,size,cam.ViewportSize,cam.FieldOfView,z,scale
+            -- Keep the far field sharp. Give the glass a larger near-focus gap.
+            effect.FocusDistance=z+2.25
+        end
+        local cf=cam.CFrame
+        for i,part in ipairs(pieces) do part.CFrame=cf*offsets[i] end
+        if mask.Parent~=workspace then mask.Parent=workspace end
+        if not effect.Parent then effect.Parent=game:GetService("Lighting") end
+        effect.Enabled=true
+    end
+    local function update()
+        if not mask or not effect then return end
+        local ok,err=pcall(sync)
+        if not ok then
             release()
-            available = false
+            frame:SetAttribute("BackdropError",tostring(err))
+            frame:SetAttribute("Backdrop","Matte")
         end
-        frame:SetAttribute("Backdrop", not on and "Off" or (blur and "Blur" or "Matte"))
+    end
+    local function start(value)
+        if not effect then
+            mask=Instance.new("Folder")
+            mask.Name="MenuGlass"
+            for i=1,6 do
+                local part=Instance.new("Part")
+                part.Parent=mask
+                part.Anchored=true
+                part.CanCollide=false
+                part.CanQuery=false
+                part.CanTouch=false
+                part.CastShadow=false
+                part.Material=Enum.Material.Glass
+                part.Transparency=.985
+                if i>2 then part.Shape=Enum.PartType.Cylinder end
+                pieces[i]=part
+            end
+            effect=Instance.new("DepthOfFieldEffect")
+            effect.Enabled=false
+            effect.FarIntensity=0
+            effect.InFocusRadius=.75
+            self.Instances.Blur=effect
+            run:BindToRenderStep(key,Enum.RenderPriority.Last.Value,update)
+            bound=true
+        end
+        effect.NearIntensity=math.sqrt(value/40)
+        sync()
+    end
+    function self.set(active,amount,scene)
+        if dead then return end
+        local value=math.clamp(tonumber(amount) or 0,0,40)
+        local on=active and value>0
+        frame:SetAttribute("BackdropError",nil)
+        if not on then
+            release()
+        elseif scene then
+            if mask then release() end
+            if not effect then
+                effect=Instance.new("BlurEffect")
+                effect.Name="MenuSceneBlur"
+                effect.Size=0
+                effect.Enabled=true
+                effect.Parent=game:GetService("Lighting")
+                self.Instances.Blur=effect
+            end
+            effect.Enabled=true
+            if not effect.Parent then effect.Parent=game:GetService("Lighting") end
+            effect.Size=value
+        else
+            if effect and not mask then release() end
+            local ok,err=pcall(start,value)
+            if not ok then release(); frame:SetAttribute("BackdropError",tostring(err)) end
+        end
+        frame:SetAttribute("Backdrop",not on and "Off" or (scene and "Scene" or (effect and "Blur" or "Matte")))
     end
     function self.Destroy()
-        available = false
+        dead=true
         release()
     end
+    frame:SetAttribute("MenuVisualRevision","ice-2")
+    frame.Destroying:Connect(self.Destroy)
     return self
 end
 
@@ -601,7 +695,7 @@ Library._touchScroll = function(sf)
 	sf.ScrollingEnabled = true
 	sf.ScrollBarThickness = 3
 	sf.ScrollBarImageColor3 = Color3.fromRGB(140, 145, 160)
-	sf.ScrollBarImageTransparency = 0.5
+	sf.ScrollBarImageTransparency = 0.88
 	sf.ElasticBehavior = Enum.ElasticBehavior.Always
 	-- (Momentum is the ScrollingFrame's own on touch.) The bar shows while scrolling, fades after 1 s.
 	if Library._anim and Library._anim.autoScrollbar then Library._anim.autoScrollbar(sf) end
@@ -1097,18 +1191,18 @@ Library._anim.dropIn = function(frame, list)
 	end
 end
 -- Scroll bars (any ScrollingFrame made by New with a visible bar): hidden at
--- rest, fade in on hover / scroll, out after 1 s idle. One pending check at
+-- rest, fade in on scroll, out after 1 s idle. One pending check at
 -- most (no per-scroll-event threads).
 Library._anim.autoScrollbar = function(sf)
 	task.defer(function()
 		if not sf.Parent or sf.ScrollBarThickness <= 0 or sf:GetAttribute("NLScrollFade") then return end
 		sf:SetAttribute("NLScrollFade", true)
-		local base = sf.ScrollBarImageTransparency
-		local shown, hovered, pending, seq = false, false, false, 0
+		local base = sf:GetAttribute("RestThumb") or math.max(.86,sf.ScrollBarImageTransparency)
+		local shown, pending, seq = false, false, 0
 		sf.ScrollBarImageTransparency = 1
 		local function check()
 			pending = false
-			if hovered or not sf.Parent then return end
+			if not sf.Parent then return end
 			shown = false
 			Library._anim.fade(sf, { ScrollBarImageTransparency = 1 }, "slow", true)
 		end
@@ -1128,8 +1222,7 @@ Library._anim.autoScrollbar = function(sf)
 				later(seq)
 			end
 		end
-		sf.MouseEnter:Connect(function() hovered = true; wake() end)
-		sf.MouseLeave:Connect(function() hovered = false; wake() end)
+    -- Scrolling alone reveals the thumb.
 		sf:GetPropertyChangedSignal("CanvasPosition"):Connect(wake)
 	end)
 end
@@ -1222,7 +1315,7 @@ end
 -- The accent is read on every focus; blur returns the stroke to its themed base.
 Library._focusRing = function(box, on)
 	if not box or not box.Parent or not box:FindFirstAncestor("NLUI") then return end
-	if box:GetAttribute("SearchInk") then return end
+	if box:GetAttribute("NeutralFocus") or box:GetAttribute("SearchInk") then return end
 	local host = box
 	if box.BackgroundTransparency >= 1 and box.Parent:IsA("GuiObject") then host = box.Parent end
 	local ring = host:FindFirstChild("_FocusRing")
@@ -1301,7 +1394,12 @@ local function New(class, props, parent)
 		pcall(function() obj[k] = v end)
 	end
 	if props and props.NoTheme then obj:SetAttribute("NoTheme", true) end
-	if class == "ScrollingFrame" then Library._anim.autoScrollbar(obj) end
+	if class == "ScrollingFrame" then
+        if obj.ScrollBarThickness>0 then
+            obj:SetAttribute("RestThumb",math.max(.86,obj.ScrollBarImageTransparency))
+            obj.ScrollBarImageTransparency=1
+        end
+        Library._anim.autoScrollbar(obj) end
 	if class == "TextButton" or class == "ImageButton" then task.defer(Library._autoPress, obj) end
 	if obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
 		obj.TextYAlignment = Enum.TextYAlignment.Center
@@ -2601,10 +2699,13 @@ Library._iconDraw = function(kind, P)
 		P.fill(nil, 7.9, 7.9, 2.2, 2.2)
 	elseif kind == "s_mouse" then
 		-- solid body, two buttons split by a slot and a line (real gaps)
-		local R = UDim.new(0, 4.8)
-		local c = P.clip(4.2, 2, 4.2, 4.6); P.fill(c, 0, 0, 9.6, 14, R)
-		c = P.clip(9.6, 2, 4.2, 4.6); P.fill(c, -5.4, 0, 9.6, 14, R)
-		c = P.clip(4.2, 7.8, 9.6, 8.2); P.fill(c, 0, -5.8, 9.6, 14, R)
+		local R = UDim.new(0, 5.5)
+        local c=P.clip(3,1,5.25,5.75)
+        P.fill(c,0,0,12,16,R)
+        c=P.clip(9.75,1,5.25,5.75)
+        P.fill(c,-6.75,0,12,16,R)
+        c=P.clip(3,8.25,12,8.75)
+        P.fill(c,0,-7.25,12,16,R)
 	elseif kind == "s_user" then
 		P.fill(nil, 5.7, 2, 6.6, 6.6)
 		local c = P.clip(3, 9.8, 12, 6.2); P.fill(c, 0, 0, 12, 12, UDim.new(0, 5.6))
@@ -2924,7 +3025,13 @@ Library._navIcon = function(icon, kind)
 		icon.ImageRectSize = Vector2.zero
 		Library._drawIcon("s_" .. g, icon, "draw")
 	end
-	local artwork=({mouse="m15",image="i15",cog="g15"})[g]
+	if g=="mouse" then
+        icon.Image=""
+        icon:SetAttribute("IconPack",nil)
+        Library._drawIcon("s_mouse",icon,"draw")
+        return true
+    end
+    local artwork=({image="i15",cog="g15"})[g]
     if artwork then
         local function fallback()
             icon.Image=""
@@ -3396,10 +3503,10 @@ Library._themes = {
 		glass = Color3.fromRGB(250, 250, 252), swatch = Color3.fromRGB(236, 238, 244),
 	},
 	["New Year"] = {
-		bg = Color3.fromRGB(10, 15, 20), plate = Color3.fromRGB(16, 25, 29), field = Color3.fromRGB(25, 37, 40),
-		stroke = Color3.fromRGB(49, 69, 63), dim = Color3.fromRGB(154, 174, 166), text = Color3.fromRGB(243, 240, 228),
-		accent = Color3.fromRGB(231, 195, 139), caption = Color3.fromRGB(159, 188, 180), glass = Color3.fromRGB(174, 193, 194),
-		swatch = Color3.fromRGB(25, 49, 41), fx = "xmas",
+        bg = Color3.fromRGB(7,16,34), plate = Color3.fromRGB(13,30,53), field = Color3.fromRGB(23,46,74),
+        stroke = Color3.fromRGB(58,91,121), dim = Color3.fromRGB(156,183,211), text = Color3.fromRGB(239,249,255),
+        accent = Color3.fromRGB(123,224,214), caption = Color3.fromRGB(170,209,234), glass = Color3.fromRGB(155,209,246),
+        swatch = Color3.fromRGB(17,61,89), fx = "xmas",
 	},
 }
 Library._themeOrder = { "Dark", "Light", "New Year" }
@@ -3647,7 +3754,17 @@ Library._xmasSet = function(main, on)
 	end
 	local phone = Library._fxPhone()
 	local rng = Random.new(1225)
-	local gold = pal.accent or Color3.fromRGB(214, 160, 84)
+    -- Polar night. Keep decoration out of the hit targets.
+    local sky=keep(F("PolarSky",main,{Position=UDim2.fromOffset(14,1),Size=UDim2.new(1,-28,0,46),
+        BackgroundColor3=Color3.new(1,1,1),BackgroundTransparency=.80,ZIndex=1}))
+    local aurora=Instance.new("UIGradient")
+    aurora.Color=ColorSequence.new({
+        ColorSequenceKeypoint.new(0,Color3.fromRGB(28,66,125)),
+        ColorSequenceKeypoint.new(.48,Color3.fromRGB(54,202,183)),
+        ColorSequenceKeypoint.new(1,Color3.fromRGB(103,114,234))})
+    aurora.Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1),
+        NumberSequenceKeypoint.new(.43,.2),NumberSequenceKeypoint.new(1,1)})
+    aurora.Parent=sky
 
 	-- (1) Snow: few soft flakes, spread evenly across the width, the bigger ones a little faster.
 	local snow = keep(F("XmasSnow", main, {
@@ -3666,90 +3783,43 @@ Library._xmasSet = function(main, on)
 			w = 0.25 + rng:NextNumber() * 0.2, p = rng:NextNumber() * 6.28 })
 	end
 
-	local path = Library._iconAsset("p15")
-	if path then
-		local bough = keep(New("ImageLabel", {
-			Name = "WinterBough", BackgroundTransparency = 1, Active = false,
-			Image = path, ImageTransparency = 0.16, ScaleType = Enum.ScaleType.Fit,
-			Visible = false, NoTheme = true, ZIndex = 3,
-		}, main))
-		reg(bough, "ImageTransparency")
-		local function fit()
-			local scale, above, below = Library._fxBounds(main)
-			if not scale then return end
-			local width,height,useTop,show = Library._winterDock(main.AbsoluteSize.X/scale,above,below,224,52/288)
-            bough.Visible = show
-            bough.AnchorPoint = Vector2.new(.5, useTop and 1 or 0)
-            bough.Position = UDim2.fromScale(.25, useTop and 0 or 1)
-            bough.Size = UDim2.fromOffset(width, height)
-			bough.Rotation = useTop and 0 or 180
-		end
-		Library._fxWatch(main, X.parts, fit)
-	else
-		-- A shallow light strand when the art pack is unavailable.
-		local strand=keep(F("WinterLights",main,{
-			Size=UDim2.new(.62,0,0,22),BackgroundTransparency=1, Visible=false, ZIndex=3,
-		}))
-		local nodes = {}
-        local count = phone and 7 or 11
-        for i=1,count do
-            local node = {}
-            nodes[i] = node
-            if i>1 then
-                node.wire=F("Thread",strand,{
-                    AnchorPoint=Vector2.new(.5,.5),BackgroundColor3=Color3.fromRGB(94,117,105),
-                    BackgroundTransparency=.33,ZIndex=3,
-                })
-            end
-            local color = i%5==1 and Color3.fromRGB(235,130,114) or (i%5==3 and Color3.fromRGB(142,207,181) or gold)
-            for j,diameter in ipairs({13,7,3}) do
-                node[j]=R(F("Lamp",strand,{
-                    AnchorPoint=Vector2.new(.5,.5),Size=UDim2.fromOffset(diameter,diameter),
-                    BackgroundTransparency=({.94,.76,.045})[j],BackgroundColor3=color,ZIndex=3+j,
-                }))
+    local rail=main:FindFirstChild("SidebarPlate")
+    if rail then
+        local forest=keep(F("Solstice",rail,{Position=UDim2.new(0,9,1,-144),Size=UDim2.new(1,-18,0,80),
+            ClipsDescendants=true,BackgroundTransparency=1,ZIndex=2}))
+        local function reflow()
+            forest.Visible=rail.AbsoluteSize.Y>rail.AbsoluteSize.X*2.7 and rail.Size.X.Offset>=150
+        end
+        keep(rail:GetPropertyChangedSignal("AbsoluteSize"):Connect(reflow))
+        reflow()
+        local ice=Color3.fromRGB(183,225,249)
+        R(F("Moon",forest,{Position=UDim2.fromOffset(103,6),Size=UDim2.fromOffset(15,15),
+            BackgroundColor3=ice,BackgroundTransparency=.22,ZIndex=2}))
+        for i=1,14 do
+            local d=i%4==0 and 2 or 1
+            F("Star",forest,{Position=UDim2.fromOffset(rng:NextInteger(4,144),rng:NextInteger(2,38)),
+                Size=UDim2.fromOffset(d,d),BackgroundColor3=ice,BackgroundTransparency=.3,ZIndex=2})
+        end
+        for i,h in ipairs({29,44,32,55,39,26,34,48,30}) do
+            local x=9+(i-1)*17
+            local tone=i%2==0 and Color3.fromRGB(49,121,136) or Color3.fromRGB(47,82,121)
+            for j=0,2 do
+                local d=math.floor(h*(.23+.065*j))
+                local y=78-h+math.floor(h*j*.22)
+                for k=0,1 do
+                    F("Fir",forest,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromOffset(x,y+d*.65+k*2),
+                        Size=UDim2.fromOffset(d,d),Rotation=45,BackgroundColor3=k==0 and ice or tone,
+                        BackgroundTransparency=k==0 and .47 or .05,ZIndex=2})
+                end
             end
         end
-        Library._fxWatch(main,X.parts,function()
-            local scale,above,below=Library._fxBounds(main)
-            if not scale then strand.Visible=false return end
-            local width,height,top,show=Library._winterDock(main.AbsoluteSize.X/scale,above,below,280,22/280)
-            strand.Visible=show and height>=12
-            if not strand.Visible then return end
-            strand.Size=UDim2.fromOffset(width,height)
-            strand.AnchorPoint=Vector2.new(.5,top and 1 or 0)
-            strand.Position=UDim2.fromScale(.25,top and 0 or 1)
-            local lastX,lastY
-            for i,node in ipairs(nodes) do
-                local t=(i-1)/(count-1)
-                local x=math.round(6+t*(width-12))
-                local y=math.round(2+(height-9)*math.sin(t*math.pi))
-                if not top then y=height-y end
-                if node.wire then
-                    local dx,dy=x-lastX,y-lastY
-                    node.wire.Size=UDim2.fromOffset(math.sqrt(dx*dx+dy*dy)+.5,1)
-                    node.wire.Rotation=math.deg(math.atan2(dy,dx))
-                    node.wire.Position=UDim2.fromOffset((x+lastX)*.5,(y+lastY)*.5)
-                end
-                for _,lamp in ipairs(node) do lamp.Position=UDim2.fromOffset(x,y+(top and 2 or -2)) end
-                lastX,lastY=x,y
-            end
-        end)
+        local bank=F("Snowbank",forest,{Position=UDim2.fromOffset(0,68),Size=UDim2.new(1,0,0,12),
+            BackgroundColor3=pal.plate,BackgroundTransparency=.02,ZIndex=2})
+        local grad=Instance.new("UIGradient")
+        grad.Rotation=90
+        grad.Transparency=NumberSequence.new(1,0)
+        grad.Parent=bank
     end
-
-    local pill = main:FindFirstChild("NavPill")
-	if pill then
-		local mark = keep(R(F("XmasMark", pill, { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 4, 0.5, 0), Size = UDim2.fromOffset(2, 14), BackgroundColor3 = gold, BackgroundTransparency = 0, ZIndex = pill.ZIndex })))
-		local r = X.items[#X.items]
-		r.dyn = true
-		local function sync()
-			mark.ZIndex = pill.ZIndex
-			r.b = pill.BackgroundTransparency > 0.98 and 1 or 0
-			mark.BackgroundTransparency = 1 - (1 - r.b) * X.k
-		end
-		table.insert(X.parts, pill:GetPropertyChangedSignal("BackgroundTransparency"):Connect(sync))
-		table.insert(X.parts, pill:GetPropertyChangedSignal("ZIndex"):Connect(sync))
-		X.mark = sync
-	end
 
 	-- Fade in unless static.
 	X.k = 0
@@ -4854,6 +4924,8 @@ end
 
 -- Russian (Win:SetLanguage): the library's own words.
 Library._ru = {
+    ["Blur area"]="\u{417}\u{43E}\u{43D}\u{430} \u{440}\u{430}\u{437}\u{43C}\u{44B}\u{442}\u{438}\u{44F}",
+    ["Window"]="\u{41E}\u{43A}\u{43D}\u{43E}", ["Full screen"]="\u{412}\u{435}\u{441}\u{44C} \u{44D}\u{43A}\u{440}\u{430}\u{43D}",
 	["Overlay Scale"] = "Масштаб оверлея", ["Windows Scale"] = "Масштаб окон", ["Units"] = "Единицы", ["Safe Mode"] = "Безопасный режим", ["Menu Blur"] = "Размытие меню", ["Animation Speed"] = "Скорость анимаций", ["Performance mode"] = "Производительность", ["Balanced"] = "Баланс", ["Max"] = "Макс.", ["Off"] = "Выкл", ["Fast"] = "Быстро", ["Normal"] = "Обычно", ["Slow"] = "Медленно",
 	["Synchronization"] = "Синхронизация", ["About"] = "О программе", ["Unload"] = "Выгрузить", ["Theme"] = "Тема",
 	["Language"] = "Язык", ["Accent"] = "Акцент", ["Scale"] = "Масштаб", ["Dark"] = "Тёмная", ["Light"] = "Светлая", ["Automatic"] = "Авто",
@@ -5499,7 +5571,7 @@ do
     end
 end
 
-Library._plateInk = Color3.fromRGB(11, 12, 18)
+Library._plateInk = Color3.fromRGB(17, 20, 32)
 
 local Z_RUNG = 100
 local function NextPopupZ()
@@ -5815,7 +5887,7 @@ local function AnimateSectionColumn(column)
                         target = outline.Transparency
                         outline:SetAttribute("NLBaseTransparency", target)
                     end
-                    outline.Transparency = math.min(0.84, target + 0.16)
+                    outline.Transparency = math.min(.99, target + .035)
                     Tween(outline, { Transparency = target }, 0.13, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
                 end
             end
@@ -5893,7 +5965,7 @@ Library._glide = function(obj,goal,after)
         local dx=(p.X.Scale-g.X.Scale)*parent.X+p.X.Offset-g.X.Offset
         local dy=(p.Y.Scale-g.Y.Scale)*parent.Y+p.Y.Offset-g.Y.Offset
         if dx*dx+dy*dy<1.6 then f.stop(true) return end
-        local t=1-math.exp(-math.clamp(dt,0,.1)/.028)
+        local t=1-math.exp(-math.clamp(dt,0,.1)/(obj.Name=="DockPreview" and .068 or .028))
         obj.Position=p:Lerp(g,t)
         if obj.Position==p then f.stop(true) return end
         if after then after(obj) end
@@ -8588,7 +8660,9 @@ function Library._previewImage(image)
 end
 
 function Library._setPreviewImage(label,image)
-    label.Image=Library._previewImage(image)
+    local art=Library._previewImage(image)
+    if label.Image~=art then label.Image=art end
+    label.ScaleType=Enum.ScaleType.Fit
     label.ImageRectOffset=Vector2.zero
     label.ImageRectSize=Vector2.zero
 end
@@ -8598,8 +8672,8 @@ function Library._lightPreview(view,portrait,card)
     card=(card or view:GetAttribute("InventoryCardLighting")) and not portrait
     view.BackgroundTransparency=1
     view.BorderSizePixel=0
-    view.Ambient=portrait and Color3.fromRGB(182,185,196) or Color3.fromRGB(180,182,190)
-    view.LightColor=portrait and Color3.fromRGB(255,244,227) or Color3.fromRGB(245,245,249)
+    view.Ambient=portrait and Color3.fromRGB(151,159,174) or Color3.fromRGB(180,182,190)
+    view.LightColor=portrait and Color3.fromRGB(235,233,229) or Color3.fromRGB(245,245,249)
     if view.CurrentCamera then
         local pose=view.CurrentCamera.CFrame
         if card then
@@ -8607,7 +8681,7 @@ function Library._lightPreview(view,portrait,card)
             view.LightColor=Color3.fromRGB(250,246,236)
             view.LightDirection=(pose.LookVector+pose.RightVector*.42-pose.UpVector*.58).Unit
         else
-            view.LightDirection=pose.LookVector+Vector3.new(.23,-.45,0)
+            view.LightDirection=(pose.LookVector+pose.RightVector*.48-pose.UpVector*.62).Unit
         end
     end
 end
@@ -8652,7 +8726,10 @@ do
         end
         for _,child in ipairs(model:GetDescendants()) do
             if child:IsA("LuaSourceContainer") then child:Destroy()
-            elseif child:IsA("BasePart") then child.CastShadow=false child.Anchored=true end
+            elseif child:IsA("BasePart") then
+                child.CastShadow=false
+                child.Anchored=true
+            end
         end
         local bounds,size=model:GetBoundingBox()
         local center=bounds.Position
@@ -8663,7 +8740,7 @@ do
             AnchorPoint=image.AnchorPoint,ZIndex=image.ZIndex,NoTheme=true},nil)
         model.Parent=view
         view:SetAttribute("FitToModel",true)
-        local camera=New("Camera",{Name="PreviewCamera",FieldOfView=28},view)
+        local camera=New("Camera",{Name="PreviewCamera",FieldOfView=portrait and 12 or 16},view)
         view.CurrentCamera=camera
         local card=host.Name=="Lift" and not portrait
         local right, front, up=bounds.RightVector,bounds.LookVector,bounds.UpVector
@@ -8698,7 +8775,7 @@ do
                         local corner=bounds:VectorToWorldSpace(Vector3.new(size.X*x,size.Y*y,size.Z*z))
                         local extent=math.max(math.abs(corner:Dot(pose.RightVector))/aspect,
                             math.abs(corner:Dot(pose.UpVector)))
-                        local needed=corner:Dot(direction)+extent*(card and 1.16 or 1.10)/halfAngle
+                        local needed=corner:Dot(direction)+extent*(portrait and 1.025 or card and 1.045 or 1.055)/halfAngle
                         distance=math.max(distance,needed)
                     end
                 end
@@ -8995,7 +9072,7 @@ Library._itemCard = function(parent, o)
             img.Size=UDim2.new(1,-6,1,-head-foot)
             img.Position=UDim2.new(.5,0,.5,(head-foot)*.5)
         end
-        if o.center then img.Size=UDim2.new(1,-4,1,-5) end
+        if o.center then img.Size=UDim2.new(1,-2,1,-4) end
         if o.category=="music" or o.record then image=nil end
         img.Visible=image~=nil
         Library._setPreviewImage(img,image,o.imageSource)
@@ -9411,11 +9488,11 @@ Library._invPopup = function(ctx, anchor, o)
 		ctx.place(f, x, y)
 	end
 	function pop.open(h)
-		f.Size = UDim2.fromOffset(o.Width or 240, math.max(36, math.min(h + pad * 2, o.MaxHeight or 440)))
+		f.Size = UDim2.fromOffset(o.Width or 240, math.max(36, math.min(h + pad * 2, o.MaxHeight or 440, (select(2,ctx.safe()).Y-12)/math.max(.1,ctx.scale()))))
 		ApplyZIndexLadder(f, NextPopupZ())
 		f.Visible = true
 		pop.place()
-		SmoothOpen(f, 0.04, 0.16)
+		SmoothOpen(f, 0.04, 0.18)
 		RegisterPopup(f, pop.close, anchor)
 		task.defer(pop.place)
 	end
@@ -9547,9 +9624,12 @@ Library._invBuild = function(o, ctx)
             return
         end
         gradient=gradient or New("UIGradient",{Name="InventoryFinishGradient"},node)
-        local points={}
         local alpha=entry and tonumber(entry.recolorAlpha) or 1
         alpha=alpha==alpha and math.clamp(alpha,0,1) or 1
+        if gradient:GetAttribute("Finish")==preset[3] and gradient:GetAttribute("Opacity")==alpha then return end
+        gradient:SetAttribute("Finish",preset[3])
+        gradient:SetAttribute("Opacity",alpha)
+        local points={}
         for index,value in ipairs(preset[5]) do
             local tone=1-(1-value)*alpha
             points[index]=ColorSequenceKeypoint.new((index-1)/(#preset[5]-1),Color3.new(tone,tone,tone))
@@ -9937,8 +10017,9 @@ Library._invBuild = function(o, ctx)
 	end
 	function S.showTint(host, entry)
 		local color = S.previewTint(entry)
-		host:SetAttribute("PreviewTone",color)
-		for _,v in ipairs(host:GetChildren()) do
+		if color~=nil and host:GetAttribute("PreviewTone")==color then return end
+        host:SetAttribute("PreviewTone",color)
+        for _,v in ipairs(host:GetChildren()) do
 			if isPreview(v) then
 				local original=v:GetAttribute("OriginalTone") or v.ImageColor3
 				if color then v:SetAttribute("OriginalTone",original) end
@@ -10932,24 +11013,34 @@ Library._invBuild = function(o, ctx)
 		local id = cur.item.id
 		local original=S.entry(side,id)
             local e=which=="options" and table.clone(original) or original
-            local function edited()
-            if S.P and S.P.preview and S.cur == cur then
+            local pendingPaint,finished=false,false
+            local function paintPreview()
+                pendingPaint=false
+                if finished then return end
+            if S.P and S.P.preview and S.cur == cur and S.P.preview.Parent then
                 S.showTint(S.P.preview,e)
                 S.P.img.ImageColor3 = S.previewTint(e) or Color3.new(1,1,1)
                 S.finishGradient(S.P.img,e)
                 if S.refreshFinish then S.refreshFinish() end
             end
+            end
+            local function edited()
+                if not pendingPaint and not finished then
+                    pendingPaint=true
+                    RunService.RenderStepped:Once(paintPreview)
+                end
                 if e==original then fire("OnOptionsChanged",side,id,e) end
             end
 		local pop
         local P = S.P
-        local inline = which=="options" and P and P.open and cur.cat.id~="agent" and P.frame.AbsoluteSize.X/ctx.scale()>=516
+        local inline = which=="options" and P and P.open and cur.cat.id~="agent" and P.frame.AbsoluteSize.X/ctx.scale()>=516 and P.frame.AbsoluteSize.Y/ctx.scale()>=340
         if inline then
             if Library._invOpenPopup then Library._invOpenPopup.close() end
-            local f=New("CanvasGroup",{GroupTransparency=1,Name="InvOptions",Position=UDim2.fromScale(0,0.5),Size=UDim2.fromScale(1,0.5),BackgroundColor3=Color3.fromRGB(14,15,22),BorderSizePixel=0,ZIndex=350},P.frame)
+            local f=New("CanvasGroup",{GroupTransparency=1,Name="InvOptions",Position=UDim2.fromScale(0,0.5),Size=UDim2.fromScale(1,0.5),BackgroundColor3=Library._plateInk,BorderSizePixel=0,ZIndex=350},P.frame)
             local body=New("ScrollingFrame",{Name="OptionGrid",Position=UDim2.fromOffset(12,6),Size=UDim2.new(1,-24,1,-50),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=2,CanvasSize=UDim2.new(),ScrollingDirection=Enum.ScrollingDirection.Y},f)
             pop={frame=f,body=body}
-                local oldSize=P.preview.Size
+                local oldSize=P._beforeOptions or P.preview.Size
+                P._beforeOptions=oldSize
                 local hidden={ [P.filters]=P.filters.Visible,[P.grid.frame]=P.grid.frame.Visible,[P.divider]=P.divider.Visible }
                 for part in pairs(hidden) do part.Visible=false end
             local closed=false
@@ -10957,11 +11048,14 @@ Library._invBuild = function(o, ctx)
                 if closed then return end
                 closed=true
                 if Library._invOpenPopup==pop then Library._invOpenPopup=nil end
-                    P.preview.Size=oldSize
-                    for part,visible in pairs(hidden) do part.Visible=visible end
+                P._beforeOptions=nil
+                if P.preview.Parent then Tween(P.preview,{Size=oldSize},.18,Enum.EasingStyle.Sine,Enum.EasingDirection.Out) end
+                for part,visible in pairs(hidden) do if part.Parent then part.Visible=visible end end
                 f.Active=false
-                    Tween(f,{GroupTransparency=1,Position=f.Position+UDim2.fromOffset(0,8)},.13)
-                    task.delay(.14,function() if f.Parent then f:Destroy() end end)
+                body.Active=false
+                local tween=Tween(f,{GroupTransparency=1,Position=f.Position+UDim2.fromOffset(0,14)},.18,Enum.EasingStyle.Sine,Enum.EasingDirection.In)
+                local function remove() if f.Parent then f:Destroy() end end
+                if tween then tween.Completed:Connect(remove) else remove() end
             end
             function pop.open()
                 local heights={0,0}
@@ -10993,10 +11087,10 @@ Library._invBuild = function(o, ctx)
                 Library._invOpenPopup=pop
                 ApplyZIndexLadder(f,350)
                 local panelH=math.min(math.max(heights[1],heights[2])+50,math.max(145,P.frame.AbsoluteSize.Y/ctx.scale()-184))
-                    P.preview.Size=UDim2.new(1,-24,1,-68-panelH)
+                    Tween(P.preview,{Size=UDim2.new(1,-24,1,-68-panelH)},.28,Enum.EasingStyle.Sine,Enum.EasingDirection.Out)
                     f.Size=UDim2.new(1,0,0,panelH)
-                    f.Position=UDim2.new(0,0,1,12-panelH)
-                Tween(f,{GroupTransparency=0,Position=UDim2.new(0,0,1,-panelH)},0.24,Enum.EasingStyle.Sine,Enum.EasingDirection.Out)
+                    f.Position=UDim2.new(0,0,1,18-panelH)
+                Tween(f,{GroupTransparency=0,Position=UDim2.new(0,0,1,-panelH)},0.28,Enum.EasingStyle.Sine,Enum.EasingDirection.Out)
             end
         else
             pop = Library._invPopup(ctx, anchor, { Name = "InvOptions", Width = 262, Side = "right", Pad = 12, PadX = 12, Gap = 8, MaxHeight = 560 })
@@ -11005,6 +11099,7 @@ Library._invBuild = function(o, ctx)
 
         local closePopup = pop.close
         function pop.close()
+            finished=true
             if S.cur == cur and P and P.preview and P.preview.Parent then
                 S.showTint(P.preview, original)
                 P.img.ImageColor3 = S.previewTint(original) or Color3.new(1,1,1)
@@ -14878,7 +14973,7 @@ Library._attachEdge(MainFrame, "window")
 					if glide then Library._anim.move(o, { Position = pos }, "fast") else o.Position = pos end
 				end
 				ui.sv.BackgroundColor3 = Color3.fromHSV(st.h, 1, 1)
-				put(ui.svCur, UDim2.fromScale(st.s, 1 - st.v))
+				put(ui.svCur, UDim2.new(st.s, 9-18*st.s, 1-st.v, 18*st.v-9))
 				ui.svFill.BackgroundColor3 = st.color
 				put(ui.hueThumb, UDim2.new(st.h, 7 - st.h * 14, 0.5, 0))
 				ui.hueFill.BackgroundColor3 = Color3.fromHSV(st.h, 1, 1)
@@ -15225,10 +15320,10 @@ Library._attachEdge(MainFrame, "window")
 			New("UIGradient", { Rotation = 90, Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) }) }, b)
 			New("UIStroke", { Color = Color3.fromRGB(255, 255, 255), Transparency = 0.92, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, sv)
 			-- 12px cursor: white ring, dark inner ring, the colour inside.
-			local cur = mk("Frame", { Name = "SVCursor", AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(12, 12), BackgroundColor3 = Color3.fromRGB(255, 255, 255), BorderSizePixel = 0 }, sv, 6)
+			local cur = mk("Frame", { Name = "SVCursor", AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(14, 14), BackgroundColor3 = Color3.fromRGB(255, 255, 255), BorderSizePixel = 0 }, sv, 6)
 			corner(cur)
-			New("UIStroke", { Color = Color3.fromRGB(0, 0, 0), Transparency = 0.65, Thickness = 1 }, cur)
-			local fill = mk("Frame", { Name = "SVCursorFill", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(8, 8), BorderSizePixel = 0 }, cur, 7)
+			New("UIStroke", { Color = Color3.fromRGB(0, 0, 0), Transparency = 0.32, Thickness = 1 }, cur)
+			local fill = mk("Frame", { Name = "SVCursorFill", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(10, 10), BorderSizePixel = 0 }, cur, 7)
 			corner(fill)
 			New("UIStroke", { Color = Color3.fromRGB(0, 0, 0), Transparency = 0.5, Thickness = 1 }, fill)
 			ui.sv, ui.svCur, ui.svFill = sv, cur, fill
@@ -15255,10 +15350,10 @@ Library._attachEdge(MainFrame, "window")
 				local bar = mk("Frame", { Name = name .. "Bar", AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.new(1, 0, 0, 8),
 					BackgroundColor3 = Color3.fromRGB(255, 255, 255), BorderSizePixel = 0, ClipsDescendants = true }, hit, 2)
 				corner(bar,3)
-				local th = mk("Frame", { Name = name .. "Thumb", AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(12, 12), BackgroundColor3 = Color3.fromRGB(255, 255, 255), BorderSizePixel = 0 }, hit, 8)
+				local th = mk("Frame", { Name = name .. "Thumb", AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(14, 14), BackgroundColor3 = Color3.fromRGB(255, 255, 255), BorderSizePixel = 0 }, hit, 8)
 				corner(th)
-				New("UIStroke", { Color = Color3.fromRGB(0, 0, 0), Transparency = 0.6, Thickness = 1 }, th)
-				local tf = mk("Frame", { Name = name .. "ThumbFill", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(8, 8), BorderSizePixel = 0 }, th, 9)
+				New("UIStroke", { Color = Color3.fromRGB(0, 0, 0), Transparency = 0.32, Thickness = 1 }, th)
+				local tf = mk("Frame", { Name = name .. "ThumbFill", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(10, 10), BorderSizePixel = 0 }, th, 9)
 				corner(tf)
 				return hit, bar, th, tf
 			end
@@ -15492,12 +15587,12 @@ Library._attachEdge(MainFrame, "window")
 				colX, cw, y = PAD, W - 2 * PAD, PAD
                 ui.modes.Position,ui.modes.Size=UDim2.fromOffset(colX,y),UDim2.fromOffset(cw,28)
                 if ui.modes.Visible then y+=36 end
-				local svH = ui.modes.Visible and 138 or 150
+				local svH = ui.modes.Visible and 138 or 158
 				ui.sv.Position, ui.sv.Size = UDim2.fromOffset(PAD, y), UDim2.fromOffset(cw, svH)
 				y = y + svH + 10
 				st.svBottom = 0
 			end
-			local pvS = phone and 40 or 32
+			local pvS = phone and 44 or 40
 			ui.pv.Position, ui.pv.Size = UDim2.fromOffset(colX, y), UDim2.fromOffset(pvS, pvS)
 			local sx, sw = colX + pvS + 10, cw - pvS - 10
 			local hitH = pvS / 2
@@ -15557,8 +15652,9 @@ Library._attachEdge(MainFrame, "window")
 			if st.drag == "sv" then
 				local a, s = ui.sv.AbsolutePosition, ui.sv.AbsoluteSize
 				if s.X <= 0 or s.Y <= 0 then return end
-				st.s = math.clamp((p.X - a.X) / s.X, 0, 1)
-				st.v = 1 - math.clamp((p.Y - a.Y) / s.Y, 0, 1)
+                local pad=math.min(9*s.X/math.max(1,ui.sv.Size.X.Offset), s.X*.4, s.Y*.4)
+				st.s = math.clamp((p.X - a.X - pad) / (s.X-2*pad), 0, 1)
+				st.v = 1 - math.clamp((p.Y - a.Y - pad) / (s.Y-2*pad), 0, 1)
 			elseif st.drag == "hue" or st.drag == "alpha" then
 				local hit = st.drag == "hue" and ui.hueHit or ui.alphaHit
 				local a, s = hit.AbsolutePosition.X, hit.AbsoluteSize.X
@@ -15892,7 +15988,7 @@ do
 	brandText.Name = "BrandText"
     brandText:SetAttribute("NoTheme",true)
     brandText.TextStrokeColor3=Color3.fromRGB(24,33,65)
-    brandText.TextStrokeTransparency=.63
+    brandText.TextStrokeTransparency=1
 	brandText.LayoutOrder = 2
 	brandText.Size = UDim2.fromOffset(0, 35)
 	brandText.AutomaticSize = Enum.AutomaticSize.X
@@ -15916,6 +16012,12 @@ do
 	brandShade.TextColor3 = Color3.fromRGB(92, 116, 211)
 	brandShade.ZIndex = brandText.ZIndex - 1
 	brandShade.Parent = brandText
+    local function mark()
+        brandShade.Visible=not Library._lightOn
+        brandText.TextColor3=Library._lightOn and Color3.fromRGB(23,36,68) or Color3.fromRGB(240,244,255)
+    end
+    WindowObj._brandTheme=mark
+    mark()
 end
 
 local UserCell = WMCell("Username", 4, nil, LocalPlayer.DisplayName or "Player")
@@ -17734,12 +17836,13 @@ Aspect.AspectRatio = 800 / 612
             Size = UDim2.fromOffset(28,26), BackgroundTransparency = 1,
             AutoButtonColor = false, Text = "", ZIndex = 8, Visible = not WindowObj._mobile,
         }, MainFrame)
-        for i = 0,5 do
-            local dot = New("Frame", {Name="GripDot", Position=UDim2.fromOffset(11+4*(i%2),8+4*math.floor(i/2)),
-                Size=UDim2.fromOffset(2,2), BorderSizePixel=0, ZIndex=9,
-                BackgroundColor3=Color3.fromRGB(178,184,201)}, grip)
+        for i=0,1 do
+            local dot=New("Frame",{Name="GripDot",Position=UDim2.fromOffset(7+i*2,10+i*5),
+                Size=UDim2.fromOffset(14-i*4,2),BorderSizePixel=0,ZIndex=9,
+                BackgroundColor3=Color3.fromRGB(143,151,170)},grip)
             New("UICorner",{CornerRadius=UDim.new(1,0)},dot)
         end
+        New("UICorner",{CornerRadius=UDim.new(0,8)},grip)
     end
 	do
 		-- Keep the navigation surface even on very bright backgrounds.
@@ -17748,6 +17851,19 @@ Aspect.AspectRatio = 800 / 612
 			BackgroundTransparency = 0, BorderSizePixel = 0,
 		}, MainFrame)
 		New("UICorner", { CornerRadius = UDim.new(0, 14) }, plate)
+        -- Square off only the inner edge. The two exterior corners stay round.
+        local join=New("Frame",{Name="RailJoin",BorderSizePixel=0,BackgroundColor3=plate.BackgroundColor3,
+            Size=UDim2.new(0,14,1,0),Position=UDim2.new(1,-14,0,0),Active=false,NoTheme=true},plate)
+        local function syncJoin()
+            join.BackgroundColor3=plate.BackgroundColor3
+            join.BackgroundTransparency=plate.BackgroundTransparency
+            join.Visible=plate.Size.X.Scale==0 and plate.BackgroundTransparency<.02
+            join.Position=plate.Position.X.Scale>.5 and UDim2.new() or UDim2.new(1,-14,0,0)
+        end
+        for _,prop in ipairs({"Position","Size","BackgroundColor3","BackgroundTransparency"}) do
+            plate:GetPropertyChangedSignal(prop):Connect(syncJoin)
+        end
+        syncJoin()
 		New("Frame", {
 			Name = "BrandDivider", Position = UDim2.fromOffset(10, 58), Size = UDim2.new(0, 150, 0, 1),
 			BackgroundColor3 = Color3.fromRGB(255, 255, 255), BackgroundTransparency = 0.96, BorderSizePixel = 0,
@@ -18416,7 +18532,7 @@ UIAspectRatioConstraint.Parent = SettingsArrow
 	ScaleDownBar.BorderSizePixel = 0
 	ScaleDownBar.Visible = false
 	ScaleDownBar.ZIndex = 1000
-	ScaleDownBar.Parent = WSScaleRow
+	ScaleDownBar.Parent = MainFrame
 	do local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0,10); c.Parent = ScaleDownBar end
 	local ScaleContainer = Instance.new("ScrollingFrame")
 	ScaleContainer.Name = "Container"
@@ -18508,7 +18624,7 @@ UIAspectRatioConstraint.Parent = SettingsArrow
 	LangDownBar.BorderSizePixel = 0
 	LangDownBar.Visible = false
 	LangDownBar.ZIndex = 1000
-	LangDownBar.Parent = WSLangRow
+	LangDownBar.Parent = MainFrame
 	do local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0,10); c.Parent = LangDownBar end
 	local LangContainer = Instance.new("ScrollingFrame")
 	LangContainer.Name = "Container"
@@ -18688,13 +18804,13 @@ UIAspectRatioConstraint.Parent = SettingsArrow
 		ScaleOpenBtn.MouseButton1Click:Connect(function()
 			if scaleOpen then closeScaleDropdown()
 			else
-				CloseAllPopupsExcept(ScaleDownBar)
+				CloseAllPopupsExcept(WindowSettingsFrame)
 				scaleOpen = true
-				local popupH = Library._sel.listH(#scales)
+				local popupH = math.min(Library._sel.listH(#scales),math.max(52,(MainFrame.AbsoluteSize.Y-16)/math.max(.1,GetMainFrameScale())))
 				ScaleDownBar.Size = UDim2.fromOffset(150, popupH)
 				ApplyZIndexLadder(ScaleDownBar, NextPopupZ())
 				ScaleDownBar.Visible = true
-				WindowObj._popupAtCursor(ScaleDownBar)
+				WindowObj._popupUnderField(ScaleDownBar, ScaleDefault)
 				SmoothOpen(ScaleDownBar, 0.02, 0.16)
 				Tween(ScaleArrow, {ImageTransparency = 0, Rotation = -90}, 0.13, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 				RegisterPopup(ScaleDownBar, closeScaleDropdown, ScaleOpenBtn)
@@ -18820,6 +18936,7 @@ AddProfileDisplayRow(50, "Units", "Units", "Auto", Library.ProfileIcons.units, "
 AddProfileDisplayRow(70, "SafeMode", "Safe Mode", "Automatic", Library.ProfileIcons.safeMode, "arrow")
 AddProfileDisplayRow(60, "Theme", "Theme", "Dark", "rbxassetid://10734974297", "arrow")
 AddProfileDisplayRow(75, "MenuBlur", "Menu Blur", "20", "rbxassetid://10734974297", "arrow")
+AddProfileDisplayRow(76, "BlurArea", "Blur area", "Window", "rbxassetid://10734974297", "arrow")
 AddProfileDisplayRow(77, "AnimSpeed", "Animation Speed", "Normal", "rbxassetid://10734974297", "arrow")
 AddProfileDisplayRow(78, "PerfMode", "Performance mode", "Balanced", "rbxassetid://10734974297", "arrow")
 AddProfileDisplayRow(80, "Mascot", "Mascot", "Santa", Library.ProfileIcons.style, "arrow")
@@ -18833,9 +18950,10 @@ AddProfileDisplayRow(100, "Unload", "Unload", nil, "rbxassetid://10734930466", "
 -- Win:OnProfileAction(fn) report changes. Windows Scale really scales the
 -- on-screen overlays (hotkeys, spectators, watermark).
 do
-	local settings = { ESPScale = "100%", WindowsScale = "Auto", Units = "Auto", SafeMode = "Automatic", Theme = "Dark", MenuBlur = "20", AnimSpeed = "Normal", PerfMode = "Balanced", Mascot = "Santa", MascotPose = "Peek" }
+	local settings = { ESPScale = "100%", WindowsScale = "Auto", Units = "Auto", SafeMode = "Automatic", Theme = "Dark", BlurArea = "Window", MenuBlur = "20", AnimSpeed = "Normal", PerfMode = "Balanced", Mascot = "Santa", MascotPose = "Peek" }
 	local choices = {
 		MenuBlur = { "Off", "10", "20", "30", "40" },
+        BlurArea = {"Window","Full screen"},
 		AnimSpeed = { "Off", "Fast", "Normal", "Slow" },
 		PerfMode = { "Off", "Balanced", "Max" },
 		Theme = Library._themeOrder,
@@ -18945,11 +19063,11 @@ do
 		if picker and picker:Get() ~= settings.MenuBlur then picker:Set(settings.MenuBlur,true) end
 		local amount = WindowObj._menuBlurOn() and tonumber(settings.MenuBlur) or 0
 		local active = WindowObj._menuOpen == true and not WindowObj._unloaded and not WindowObj._layoutExit
-        AcrylicBlur.set(active,amount)
+        AcrylicBlur.set(active,amount,settings.BlurArea=="Full screen")
         local blurRow = SettingsContainer:FindFirstChild("Profile_MenuBlur")
         local caption = blurRow and blurRow:FindFirstChild("ProfileLabel")
-        if caption and active and amount>0 then
-            local matte = MainFrame:GetAttribute("Backdrop") == "Matte"
+        if caption then
+            local matte = active and amount>0 and MainFrame:GetAttribute("Backdrop") == "Matte"
             caption.Text = matte and "Menu tint" or "Menu Blur"
             caption:SetAttribute("LangBase", caption.Text)
             if Library._translate then Library._translate(caption) end
@@ -19027,11 +19145,11 @@ do
 	local function openChoiceList(field, options, current, onPick)
 		closeList()
 		local list = New("Frame", {
-			Name = "ProfileChoices", Size = UDim2.fromOffset(math.max(150, field.AbsoluteSize.X), Library._sel.listH(#options, 99)), BackgroundColor3 = Color3.fromRGB(18, 18, 27),
+			Name = "ProfileChoices", Size = UDim2.fromOffset(math.max(150, field.AbsoluteSize.X / math.max(.1, GetMainFrameScale())), math.min(Library._sel.listH(#options,99),math.max(52,(MainFrame.AbsoluteSize.Y-16)/math.max(.1,GetMainFrameScale())))), BackgroundColor3 = Color3.fromRGB(18, 18, 27),
 			BorderSizePixel = 0, Visible = false, ZIndex = 9000,
 		}, MainFrame)
 		New("UICorner", { CornerRadius = UDim.new(0, 12) }, list)
-		local rows = New("Frame", { Name = "Rows", Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 1, -12), BackgroundTransparency = 1 }, list)
+		local rows = New("ScrollingFrame", { Name = "Rows", ScrollBarThickness=2, CanvasSize=UDim2.new(), AutomaticCanvasSize=Enum.AutomaticSize.Y, BorderSizePixel=0, Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 1, -12), BackgroundTransparency = 1 }, list)
 		New("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) }, rows)
 		for index, option in ipairs(options) do
 			local item = New("TextButton", {
@@ -19057,7 +19175,7 @@ do
 		openList = list
 		ApplyZIndexLadder(list, NextPopupZ())
 		list.Visible = true
-		WindowObj._popupAtCursor(list)
+		WindowObj._popupUnderField(list, field)
 		SmoothOpen(list, 0, 0.14); Library._anim.dropIn(list, list)
 		RegisterPopup(list, closeList, field)
 	end
@@ -19075,11 +19193,12 @@ do
 					if key == "WindowsScale" then applyWindowsScale(option) end
 					if key == "ESPScale" then applyOverlayScale(option) end
 					if key == "Theme" then WindowObj:SetTheme(option) end
-					if key == "MenuBlur" or key == "SafeMode" then WindowObj._applyMenuBlur() end
+					if key == "MenuBlur" or key == "BlurArea" or key == "SafeMode" then WindowObj._applyMenuBlur() end
 					if key == "AnimSpeed" then WindowObj._applyAnimSpeed() end
 					if key == "PerfMode" then WindowObj._applyPerfMode() end
 					if key == "Mascot" or key == "MascotPose" then Library._mascotApply(settings.Mascot, settings.MascotPose) end
 					notify(key, option)
+                    if WindowObj._queuePrefs then WindowObj._queuePrefs() end
 				end)
 			end)
 		end
@@ -19120,10 +19239,12 @@ do
             self:SetTheme(settings.Theme,true)
         end
         local strength=tostring(options.MenuBlur)
+        if table.find(choices.BlurArea,options.BlurArea) then settings.BlurArea=options.BlurArea end
         if table.find(choices.MenuBlur,strength) then
             settings.MenuBlur=strength
             self._applyMenuBlur()
         end
+        if options.BlurArea and not table.find(choices.MenuBlur,strength) then self._applyMenuBlur() end
         local mascotChanged=false
         for _,k in ipairs({"Mascot","MascotPose","AnimSpeed"}) do
             if type(options[k])=="string" and table.find(choices[k],options[k]) and settings[k]~=options[k] then
@@ -19136,7 +19257,7 @@ do
             local ok,c=pcall(Color3.fromHex,options.Accent)
             if ok then applyMainColorProxy(c) end
         end
-        for _,k in ipairs({"MenuBlur","Theme","Mascot","MascotPose","AnimSpeed"}) do
+        for _,k in ipairs({"MenuBlur","BlurArea","Theme","Mascot","MascotPose","AnimSpeed"}) do
             local r=SettingsContainer:FindFirstChild("Profile_"..k)
             local label=r and r:FindFirstChild("ProfileValue")
             if label then label.Text=settings[k] end
@@ -19241,6 +19362,7 @@ do
 		end
 		Library._themeName = name
 		Library._lightOn = light
+        if WindowObj._brandTheme then WindowObj._brandTheme() end
 		Library._themePal = mapped and pal or nil
 		if mapped then
 			Library._themeMap = function(props, obj)
@@ -19334,6 +19456,7 @@ do
 	-- Win:Unload(): removes the menu and everything it put in the game.
 	function WindowObj:Unload()
 		if WindowObj._unloaded then return end
+        if WindowObj._flushPrefs then WindowObj._flushPrefs() end
 		WindowObj._unloaded = true
 		if Library._fxMain == MainFrame then
 			Library.Mascot.Disable()
@@ -19378,13 +19501,13 @@ end
 		LangOpenBtn.MouseButton1Click:Connect(function()
 			if langOpen then WindowObj._closeLangDropdown()
 			else
-				CloseAllPopupsExcept(LangDownBar)
+				CloseAllPopupsExcept(WindowSettingsFrame)
 				langOpen = true
 				local popupH = Library._sel.listH(#langs)
 				LangDownBar.Size = UDim2.fromOffset(150, popupH)
 				ApplyZIndexLadder(LangDownBar, NextPopupZ())
 				LangDownBar.Visible = true
-				WindowObj._popupAtCursor(LangDownBar)
+				WindowObj._popupUnderField(LangDownBar, LangDefault)
 				SmoothOpen(LangDownBar, 0.02, 0.16)
 				Tween(LangArrow, {Rotation = -90, ImageTransparency = 0}, 0.13, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 				RegisterPopup(LangDownBar, WindowObj._closeLangDropdown, LangOpenBtn)
@@ -20108,7 +20231,7 @@ end
 		Position = UDim2.fromOffset(170, 0),
 		Size = UDim2.new(1, -170, 1, 0),
 		BackgroundColor3 = Color3.fromRGB(10, 11, 17),
-		BackgroundTransparency = 0.6,
+		BackgroundTransparency = 0.78,
 		BorderSizePixel = 0,
 		ClipsDescendants = true,
 	}, MainFrame)
@@ -20283,8 +20406,8 @@ end
             local w,h=MainFrame.AbsoluteSize.X/sc,MainFrame.AbsoluteSize.Y/sc
             local wide=WindowObj._dockWide
             local area,origin=NLUI.AbsoluteSize,NLUI.AbsolutePosition-MainFrame.AbsolutePosition
-            local width=wide and math.min(742,w-8,area.X/sc-12) or 170
-            local height=wide and 55 or math.min(h,area.Y/sc-12,500)
+            local width=wide and math.max(1,math.min(742,w-8,area.X/sc-12)) or 170
+            local height=wide and 55 or math.max(1,math.min(h,area.Y/sc-12,500))
             local minX,minY=origin.X/sc+6,origin.Y/sc+6
             local x=math.clamp(WindowObj._dockX,minX,math.max(minX,minX+area.X/sc-width-12))
             local y=math.clamp(WindowObj._dockY,minY,math.max(minY,minY+area.Y/sc-height-12))
@@ -20298,7 +20421,7 @@ end
                     v[1].Position=UDim2.fromOffset(x+v[2],y+v[3])
                 end
                 Info.AnchorPoint=Vector2.zero
-                Tab.Size=UDim2.fromOffset(170,height-121)
+                Tab.Size=UDim2.fromOffset(170,math.max(0,height-121))
                 if WindowObj._profileArgs and WindowObj._profileArgs[1] then
                     Info.Position=UDim2.fromOffset(x+10,y+61)
                     Tab.Position=UDim2.fromOffset(x,y+111)
@@ -20316,7 +20439,7 @@ end
             end
             layers(true)
             Info.AnchorPoint=Vector2.zero
-            Tab.Size=UDim2.fromOffset(width-202,44)
+            Tab.Size=UDim2.fromOffset(math.max(0,width-202),44)
             local needed=0
             local buttons={}
             for _,button in ipairs(Tab:GetChildren()) do
@@ -20356,6 +20479,7 @@ end
             local args=WindowObj._profileArgs or {}
             WindowObj:SetProfileLayout(args[1],args[2],args[3])
             Tab.CanvasPosition=Vector2.zero
+                    if WindowObj._queuePrefs then WindowObj._queuePrefs() end
         end
         grip.MouseButton2Click:Connect(function()
             if held then return end
@@ -20364,8 +20488,9 @@ end
             dock("Custom",pos.X-(WindowObj._dockWide and 121 or 137),pos.Y-15)
         end)
         local function tint(on)
+            Tween(grip,{BackgroundColor3=Color3.fromRGB(128,136,155),BackgroundTransparency=on and .85 or 1},.12)
             for _,dot in ipairs(grip:GetChildren()) do
-                if dot.Name=="GripDot" then Tween(dot,{BackgroundColor3=on and mainColor or Color3.fromRGB(127,136,157)},0.12) end
+                if dot.Name=="GripDot" then Tween(dot,{BackgroundColor3=on and Color3.fromRGB(218,222,232) or Color3.fromRGB(143,151,170)},0.12) end
             end
         end
         grip.MouseEnter:Connect(function() tint(true) end)
@@ -20378,7 +20503,10 @@ end
         end
         local function clear()
             restoreDock()
-            if ghost then ghost:Destroy() end
+            if ghost then
+                if Library._follow and Library._follow.obj==ghost:FindFirstChild("DockPreview") then Library._follow.stop(false) end
+                ghost:Destroy()
+            end
             ghost,zones,held=nil,nil,nil
             Library._freePointer(grip)
             tint(false)
@@ -20388,6 +20516,7 @@ end
             local pos=input.Position
             if not ghost and (pos-held.point).Magnitude<6 then return end
             local origin,size=MainFrame.AbsolutePosition,MainFrame.AbsoluteSize
+            if size.X<=0 or size.Y<=0 then clear() return end
             local x,y=(pos.X-origin.X)/size.X,(pos.Y-origin.Y)/size.Y
             if not ghost then
                 Library._holdPointer(grip)
@@ -20413,7 +20542,7 @@ end
             held.offset=(Vector2.new(held.point.X,held.point.Y)-origin)/sc-start
             local badge=New("Frame",{Name="DockPreview",Size=UDim2.fromOffset(dim.X,dim.Y),BackgroundColor3=bar.BackgroundColor3,BorderSizePixel=0,ZIndex=8503},ghost)
             New("UICorner",{CornerRadius=UDim.new(0,11)},badge)
-            Stroke(badge).Transparency=.78
+            Stroke(badge).Transparency=.91
             for _,src in ipairs({HubIcon,MainFrame.Title,MainFrame.GameTitle,Tab,Info,grip}) do
                 if held.hidden[src] or src==grip then
                     local copy=src:Clone()
@@ -20465,11 +20594,17 @@ end
             local w,h=size.X/scale,size.Y/scale
             local px,py=x*w,y*h
             local side="Custom"
-            if px>=-10 and px<=w+10 and py>=-10 and py<=h+10 then
-                if math.abs(py-h/2)<h*0.36 then
-                    if px<=38 then side="Left" elseif px>=w-38 then side="Right" end
-                elseif math.abs(px-w/2)<w*0.4 then
-                    if py<=36 then side="Top" elseif py>=h-36 then side="Bottom" end
+            -- Also accept drops over the header and along the inside edge of a detached rail.
+            local margin=held.side=="Custom" and 0 or 8
+            if px>=-24 and px<=w+24 and py>=-24 and py<=h+24 then
+                if px<54+margin or px>w-54-margin then
+                    side=px<w/2 and "Left" or "Right"
+                elseif py<42+margin or py>h-42-margin then
+                    side=py<h/2 and "Top" or "Bottom"
+                elseif ghost.DockPreview.Size.X.Offset<=180 and math.abs(px-held.offset.X)<32 then
+                    side="Left"
+                elseif ghost.DockPreview.Size.X.Offset<=180 and math.abs(px-held.offset.X-(w-170))<32 then
+                    side="Right"
                 end
             end
             if held.side~=side then
@@ -20488,8 +20623,8 @@ end
                     edge.Transparency=1
                 end
                 line.Visible=true
-                Tween(line,{Position=target,Size=dims,BackgroundTransparency=.91},.16,Enum.EasingStyle.Quint,Enum.EasingDirection.Out)
-                Tween(edge,{Transparency=.2},.16)
+                Tween(line,{Position=target,Size=dims,BackgroundTransparency=.91},.38,Enum.EasingStyle.Sine,Enum.EasingDirection.Out)
+                Tween(edge,{Transparency=.56},.18)
             else
                 Tween(line,{BackgroundTransparency=1},.1)
                 Tween(edge,{Transparency=1},.1)
@@ -20502,8 +20637,9 @@ end
 
             end
             held.side=side
-        local lo=(NLUI.AbsolutePosition-origin)/scale+Vector2.new(4,4)
-        local hi=lo+NLUI.AbsoluteSize/scale-Vector2.new(8,8)-ghost.DockPreview.AbsoluteSize/scale
+        local lo=(NLUI.AbsolutePosition-origin)/scale+Vector2.new(6,6)
+        local hi=lo+NLUI.AbsoluteSize/scale-Vector2.new(12,12)-ghost.DockPreview.AbsoluteSize/scale
+        if side=="Custom" and ghost.DockPreview.Size.X.Offset<=180 then hi=Vector2.new(hi.X,lo.Y+NLUI.AbsoluteSize.Y/scale-12-math.min(500,h)) end
         held.x,held.y=math.clamp(px-held.offset.X,lo.X,math.max(lo.X,hi.X)),math.clamp(py-held.offset.Y,lo.Y,math.max(lo.Y,hi.Y))
             local target=UDim2.fromOffset(held.x,held.y)
             if not held.shown then
@@ -20515,6 +20651,7 @@ end
         end
         grip.InputBegan:Connect(function(i)
             if WindowObj._finishDock then WindowObj._finishDock() end
+            if held and IsPrimaryInput(i) and held.input~=i and i.UserInputType==Enum.UserInputType.MouseButton1 then clear() end
             if not held and IsPrimaryInput(i) and not Library._overPanel(i.Position) and not Library._pullOwner then
                 held={input=i,point=i.Position}
                 tint(true)
@@ -20535,26 +20672,35 @@ end
                 if Library._follow and Library._follow.obj==badge then Library._follow.stop(false) end
                 local wh=MainFrame.AbsoluteSize/math.max(.1,GetMainFrameScale())
                 local wide=side=="Top" or side=="Bottom"
-                local target=side=="Custom" and badge.Size or UDim2.fromOffset(wide and wh.X or 170,wide and 55 or wh.Y)
+                local target=side=="Custom" and (badge.Size.X.Offset<=180 and UDim2.fromOffset(170,math.min(500,wh.Y,NLUI.AbsoluteSize.Y/math.max(.1,GetMainFrameScale())-12)) or badge.Size) or UDim2.fromOffset(wide and wh.X or 170,wide and 55 or wh.Y)
                 local dest=side=="Custom" and UDim2.fromOffset(x,y) or UDim2.fromOffset(side=="Right" and wh.X-170 or 0,side=="Bottom" and wh.Y-55 or 0)
                 local hidden=held.hidden
                 held.hidden=nil
                 local function finish()
-                    if not fade.Parent then return end
+                    if WindowObj._finishDock~=finish then return end
+                    WindowObj._finishDock=nil
                     for obj,visible in pairs(hidden) do if obj.Parent then obj.Visible=visible end end
                     fade:Destroy()
-                    WindowObj._finishDock=nil
-                    dock(side,x,y)
+                    
+                    if MainFrame.Parent then dock(side,x,y) end
                 end
                 WindowObj._finishDock=finish
                 if Library._animScale==0 then finish() else
                     badge.ClipsDescendants=true
                     if side~="Custom" and wide~=(badge.Size.X.Offset>badge.Size.Y.Offset) then
-                        for _,child in ipairs(badge:GetChildren()) do if child:IsA("GuiObject") then child.Visible=false end end
+                        -- Cross-fade the outgoing layout while the rail changes orientation.
+                        for _,child in ipairs(badge:GetDescendants()) do
+                            if child:IsA("GuiObject") then
+                                local goal={BackgroundTransparency=1}
+                                if child:IsA("TextLabel") or child:IsA("TextButton") then goal.TextTransparency=1 end
+                                if child:IsA("ImageLabel") or child:IsA("ImageButton") then goal.ImageTransparency=1 end
+                                Tween(child,goal,.18,Enum.EasingStyle.Sine,Enum.EasingDirection.Out)
+                            elseif child:IsA("UIStroke") then Tween(child,{Transparency=1},.18) end
+                        end
                     end
-                    Tween(badge,{Position=dest,Size=target},.13,Enum.EasingStyle.Quint,Enum.EasingDirection.Out)
-                    Tween(fade,{BackgroundTransparency=1},.12)
-                    task.delay(.13*(Library._animScale or 1),finish)
+                    local motion=Tween(badge,{Position=dest,Size=target},.44,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut)
+                    Tween(fade,{BackgroundTransparency=1},.44)
+                    if motion then motion.Completed:Connect(finish) else finish() end
                 end
             end
 
@@ -20571,8 +20717,19 @@ end
 
             clear()
         end)
-        MainFrame:GetPropertyChangedSignal("Visible"):Connect(function() if held and not MainFrame.Visible then clear() end end)
+        MainFrame:GetPropertyChangedSignal("Visible"):Connect(function() if not MainFrame.Visible then if held then clear() end if WindowObj._finishDock then WindowObj._finishDock() end end end)
         UserInputService.WindowFocusReleased:Connect(function() if held then clear() end end)
+        -- Double-click the grip to restore a detached rail.
+        local lastTap=0
+        grip.MouseButton1Click:Connect(function()
+            if held or WindowObj._finishDock or WindowObj._dockSide~="Custom" then return end
+            local now=os.clock()
+            if lastTap>0 and now-lastTap<.34 then
+                lastTap=0
+                WindowObj._dockWide=false
+                dock("Left",0,0)
+            else lastTap=now end
+        end)
         WindowObj._configExtras.navDock={
             get=function() return {side=WindowObj._dockSide or (WindowObj._navHorizontal and (HubIcon.Position.Y.Scale==1 and "Bottom" or "Top") or "Left"),x=WindowObj._dockX,y=WindowObj._dockY,wide=WindowObj._dockWide==true,relative=true} end,
             set=function(v)
@@ -20723,6 +20880,62 @@ local owner,buttons=nil,{}
 	local function GetConfigPath(name)
 		return "NeverloseConfig_" .. windowConfigId .. "_" .. SanitizeConfigName(name) .. ".json"
 	end
+    -- Save UI preferences separately so manual presets remain untouched.
+    do
+        local path="MenuPreferences_"..windowConfigId..".json"
+        local http=game:GetService("HttpService")
+        local snapshot,last={},nil
+        local allow={profile=true,navDock=true,pos_menu=true,watermark=true,pos_watermark=true,
+            cprecent=true,sectionPosition=true,pos_mobile_toggle=true,search_recent=true}
+        local function keep(key)
+            return allow[key] or key=="hitsounds" or string.sub(key,1,10)=="hitsounds_"
+        end
+        if type(isfile)=="function" and type(readfile)=="function" then
+            local ok,data=pcall(function()
+                if not isfile(path) then return {} end
+                local text=readfile(path)
+                if #text>524288 then error("Oversize preferences") end
+                return http:JSONDecode(text)
+            end)
+            if ok and type(data)=="table" then snapshot=data
+            else WindowObj._prefsBlocked=true; warn("Menu preferences unreadable, keeping original file") end
+        end
+        local loaded={}
+        function WindowObj._preferRecentUI(key)
+            return keep(key) and loaded[key] and type(snapshot[key])=="table"
+        end
+        function WindowObj._restorePref(key)
+            local extra=WindowObj._configExtras[key]
+            if not extra or loaded[key] or not keep(key) then return end
+            loaded[key]=true
+            if type(snapshot[key])=="table" then
+                local ok=pcall(extra.set,snapshot[key])
+                if not ok then loaded[key]=nil; warn("Failed to restore UI preference "..key) end
+            end
+        end
+        function WindowObj._flushPrefs()
+            if WindowObj._prefsBlocked or type(writefile)~="function" or type(readfile)~="function" or type(isfile)~="function" or WindowObj._unloaded then return end
+            for key,extra in pairs(WindowObj._configExtras) do
+                if keep(key) and (loaded[key] or snapshot[key]==nil) then
+                    local ok,value=pcall(extra.get)
+                    if ok and type(value)=="table" then snapshot[key]=value end
+                end
+            end
+            local ok,json=pcall(http.JSONEncode,http,snapshot)
+            if not ok or json==last or #json>524288 then return end
+            local wrote,result=pcall(writefile,path,json)
+            if wrote and result~=false then last=json else warn("Unable to save menu preferences") end
+        end
+        local pending=false
+        function WindowObj._queuePrefs()
+            if pending or WindowObj._unloaded then return end
+            pending=true
+            task.delay(.4,function()
+                pending=false
+                WindowObj._flushPrefs()
+            end)
+        end
+    end
 
 	-- Fields, not locals: AddWindow is near the register cap.
 	WindowObj._cfgExists = function(name)
@@ -20791,7 +21004,7 @@ local owner,buttons=nil,{}
 		return writeOk and writeResult ~= false
 	end
 
-	local function LoadNamedConfig(name)
+	local function LoadNamedConfig(name,initial)
 		if type(readfile) ~= "function" or type(isfile) ~= "function" then return false end
 		local path = GetConfigPath(name)
 		local existsOk, exists = pcall(isfile, path)
@@ -20811,14 +21024,14 @@ local owner,buttons=nil,{}
 		for _, entry in ipairs(_registeredElements) do
 			local saved = data[entry.key]
 			if saved == nil then saved = entry.baseline end
-			if saved ~= nil and entry.obj and type(entry.obj.Set) == "function" then
+			if saved ~= nil and entry.obj and type(entry.obj.Set) == "function" and not (initial and entry.obj._audioPref and WindowObj._preferRecentUI(entry.obj._audioPref)) then
 				pcall(function() entry.obj:Set(DeserializeValue(saved)) end)
 			end
 		end
 		-- Extras after the values, so hotkeys see the loaded functions.
 		for key, extra in pairs(WindowObj._configExtras) do
 			local saved = data["__extra_" .. key]
-			if saved ~= nil and type(extra.set) == "function" then pcall(extra.set, saved) end
+			if not (initial and WindowObj._preferRecentUI(key)) and saved ~= nil and type(extra.set) == "function" then pcall(extra.set, saved) end
 		end
 		if WindowObj._kbFocus and WindowObj._kbFocus.flash then task.defer(WindowObj._kbFocus.flash) end
 		return true
@@ -21911,7 +22124,7 @@ UIAspectRatioConstraint.Parent = SaveArrow
 		if okExists and exists then ok, name = pcall(readfile, path) end
 		if not ok or type(name) ~= "string" then name = "Default" end
 		name = SanitizeConfigName(name)
-		local loaded, appearanceOnly=LoadNamedConfig(name)
+		local loaded, appearanceOnly=LoadNamedConfig(name,true)
         if loaded and not appearanceOnly then
 			SetActiveConfigName(name)
 			-- If the list is already built, mark the matching row too.
@@ -22592,7 +22805,7 @@ UIAspectRatioConstraint.Parent = SaveArrow
 		if not autoSaveEnabled then return end
 		local n = activeConfigName
 		if type(n) ~= "string" or n == "" or n == "Save" then return end
-		SaveNamedConfig(n, true)
+		if not SaveNamedConfig(n, true) then return end
 		ShowSavedName()
 		FlashSaved()
 	end
@@ -22615,6 +22828,7 @@ UIAspectRatioConstraint.Parent = SaveArrow
 			while not WindowObj._unloaded do
 				task.wait(10)
 				if not WindowObj._unloaded then SaveActiveConfig() end
+                WindowObj._flushPrefs()
 			end
 		end)
 	end
@@ -22622,6 +22836,7 @@ UIAspectRatioConstraint.Parent = SaveArrow
 	if LocalPlayer and LocalPlayer.CharacterRemoving then
 		LocalPlayer.CharacterRemoving:Connect(function()
 			SaveActiveConfig()
+            WindowObj._flushPrefs()
 		end)
 	end
 
@@ -23930,6 +24145,16 @@ Line9.Parent = MainFrame
 				windowAnimSize = UDim2.fromOffset(w * 0.97, h * 0.97)
 				MainFrame.Size = windowTargetSize
 			end
+            local requested=MainFrame.Position
+            task.defer(function()
+                if not MainFrame.Parent or MainFrame.Position~=requested then return end
+                local area,size=NLUI.AbsoluteSize,MainFrame.AbsoluteSize
+                if area.X<32 or area.Y<32 then return end
+                local at=MainFrame.AbsolutePosition-NLUI.AbsolutePosition
+                local x=math.clamp(at.X,6,math.max(6,area.X-size.X-6))
+                local y=math.clamp(at.Y,6,math.max(6,area.Y-size.Y-6))
+                MainFrame.Position=requested+UDim2.fromOffset(math.round(x-at.X),math.round(y-at.Y))
+            end)
 		end,
 	}
 
@@ -24349,6 +24574,7 @@ Line9.Parent = MainFrame
 		local uis = MainFrameUIScale
 		local restScale = WindowObj._scaleTarget or (uis and uis.Scale) or 1
 		WindowObj._menuOpen = open
+        if not open and WindowObj._queuePrefs then WindowObj._queuePrefs() end
 		if WindowObj._applyMenuBlur then pcall(WindowObj._applyMenuBlur) end
 		if WindowObj.KeybindList then pcall(WindowObj.KeybindList.refresh) end
 		if WindowObj.SpectatorList then pcall(WindowObj.SpectatorList.refresh) end
@@ -24868,6 +25094,9 @@ end
 end
 WindowObj._setupWindowToggle()
 WindowObj._setupWindowToggle = nil
+    for _,key in ipairs({"profile","pos_menu","navDock","watermark","pos_watermark","sectionPosition","cprecent","search_recent","pos_mobile_toggle"}) do
+        WindowObj._restorePref(key)
+    end
 
 -- NL-style loader toast: NL badge, "nl", progress "k of 10" and an
 -- accent gradient running around the border. Opens the window when done.
@@ -25427,7 +25656,7 @@ end) end
 		local world = Instance.new("WorldModel")
 		world.Parent = viewport
 		local camera = Instance.new("Camera")
-		camera.FieldOfView = 30
+		camera.FieldOfView = 19
 		camera.Parent = viewport
 		viewport.CurrentCamera = camera
 		local model
@@ -25437,7 +25666,7 @@ end) end
 			local view = viewport.AbsoluteSize
 			local aspect = (view.X > 0 and view.Y > 0) and view.X / view.Y or 0.75
 			local span = math.max(size.Y, math.max(size.X, size.Z) / aspect)
-			camera.CFrame = CFrame.new(cf.Position + Vector3.new(0, 0, span / 2 / math.tan(math.rad(15)) * 1.3), cf.Position)
+			camera.CFrame = CFrame.new(cf.Position + Vector3.new(0, 0, span / 2 / math.tan(math.rad(camera.FieldOfView*.5)) * 1.16 + size.Z*.5), cf.Position)
 		end
 		viewport:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitCamera)
 		local function loadModel()
@@ -25970,7 +26199,7 @@ end) end
 		end
 		-- NL sidebar glyphs (combat crosshair, mouse, misc) drawn
 		-- from frames; other names keep their image asset.
-		if not WindowObj._drawTabGlyph(icon, TabIcon) then Library._iconFallback(TabIcon, icon) end
+		if not WindowObj._drawTabGlyph(string.lower(tostring(name))=="legit" and "mouse" or icon, TabIcon) then Library._iconFallback(TabIcon, icon) end
 		Library._iconFx(TabButtonFrame, TabIcon, function() return Color3.fromRGB(138, 141, 152) end, function() return activeTabIndex == tabIndex end)
 		table.insert(_coloredElements, { type = "tabicon", ref = TabIcon })
 New("UIAspectRatioConstraint", {
@@ -26501,7 +26730,7 @@ New("UIAspectRatioConstraint", {
 			local world = Instance.new("WorldModel")
 			world.Parent = viewport
 			local camera = Instance.new("Camera")
-			camera.FieldOfView = 30
+			camera.FieldOfView = 18
 			camera.Parent = viewport
 			viewport.CurrentCamera = camera
 
@@ -26542,7 +26771,7 @@ New("UIAspectRatioConstraint", {
 				local view = viewport.AbsoluteSize
 				local aspect = (view.X > 0 and view.Y > 0) and view.X / view.Y or 0.75
 				local span = math.max(size.Y, math.max(size.X, size.Z) / aspect)
-				local distance = span / 2 / math.tan(math.rad(camera.FieldOfView / 2)) * 1.08
+				local distance = span / 2 / math.tan(math.rad(camera.FieldOfView / 2)) * 1.055 + size.Z*.5
 				camera.CFrame = CFrame.new(cf.Position + Vector3.new(0, 0, distance), cf.Position)
 			end
 			viewport:GetAttributeChangedSignal("Refit"):Connect(fitCamera)
@@ -27343,8 +27572,8 @@ New("UIAspectRatioConstraint", {
 						return cf, sz
 					end)
 					if okBox then
-						portraitCamera.FieldOfView = 30
-						local reach = math.max(boxSize.X, boxSize.Y, boxSize.Z) * 0.6 / math.tan(math.rad(15)) + boxSize.Z / 2
+						portraitCamera.FieldOfView = 16
+						local reach = math.max(boxSize.X, boxSize.Y, boxSize.Z) * 0.6 / math.tan(math.rad(portraitCamera.FieldOfView*.5)) + boxSize.Z / 2
 						portraitCamera.CFrame = CFrame.lookAt(boxCf.Position + Vector3.new(0, 0, reach), boxCf.Position)
 					end
 				end
@@ -27809,7 +28038,7 @@ end
 			}, Section)
 			do local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 12); c.Parent = Elements end
 			Elements:SetAttribute("NLGroupOutlineInset", true)
-			do local groupStroke = Stroke(Elements, "GroupOutline"); groupStroke.Transparency = 0.94; groupStroke:SetAttribute("NLBaseTransparency", 0.94) end
+			do local groupStroke = Stroke(Elements, "GroupOutline"); groupStroke.Transparency = 0.955; groupStroke:SetAttribute("NLBaseTransparency", 0.955) end
 			-- Inset rows slightly from the card edges. This keeps each side of the
 			-- rounded outline visible even when a row uses an opaque background.
 			New("UIPadding", {
@@ -28034,7 +28263,7 @@ end
                     SFContainer.ScrollingEnabled=overflow
                     SFContainer.ClipsDescendants=overflow
                     SFContainer.ScrollBarThickness=overflow and 3 or 0
-                    SFContainer.ScrollBarImageTransparency=overflow and .48 or 1
+                    SFContainer.ScrollBarImageTransparency=overflow and .86 or 1
                     if not overflow and SFContainer.CanvasPosition.Y~=0 then SFContainer.CanvasPosition=Vector2.zero end
                     height=math.min(height,limit)
 					local visualHeight = height * scale
@@ -29252,24 +29481,26 @@ New("Frame", {
 					}, f)
 					local box = New("TextBox", {
 						Name = "InputField", Position = UDim2.fromOffset(92+offset, y + 5), Size = UDim2.new(1, -108-offset, 0, 28),
-						BackgroundColor3 = Color3.fromRGB(25, 27, 38), BorderSizePixel = 0, Text = "",
+						BackgroundColor3 = Color3.fromRGB(20, 21, 29), BorderSizePixel = 0, Text = "",
 						PlaceholderText = tostring(fd.placeholder or ""), PlaceholderColor3 = Color3.fromRGB(130, 134, 152),
 						TextColor3 = Color3.fromRGB(205, 208, 218), TextSize = 12, Font = FONT, ClearTextOnFocus = false,
 						TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 62,
 					}, f)
-					New("UICorner", { CornerRadius = UDim.new(0, 5) }, box)
-					New("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, box)
+					New("UICorner", { CornerRadius = UDim.new(0, 7) }, box)
+					New("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) }, box)
 					local st = Stroke(box, "InputStroke")
 					st.Transparency = 0.93
+                    box:SetAttribute("NeutralFocus",true)
+                    st.Color=WHITE
 					local e = { box = box, stroke = st, token = 0 }
 					entries[key] = e
 					box.Focused:Connect(function()
 						e.token = e.token + 1
-						st.Color = mainColor
-						Tween(st, { Transparency = 0.35 }, 0.12)
+						st.Color = WHITE
+						Tween(st, { Transparency = 0.78 }, 0.12)
 					end)
 					box.FocusLost:Connect(function(enter)
-						if e.token >= 0 and st.Color == mainColor then
+						if e.token >= 0 and st.Color == WHITE then
 							st.Color = WHITE
 							Tween(st, { Transparency = 0.93 }, 0.15)
 						end
@@ -29558,6 +29789,7 @@ New("Frame", {
 				local function assignEvent(key, name, quiet)
 					assign[key] = name
 					paintEvent(key, not quiet and name ~= nil)
+                    if WindowObj._queuePrefs then WindowObj._queuePrefs() end
 					if not quiet and type(onChange) == "function" then
 						local s = findSound(name)
 						task.spawn(function() pcall(onChange, key, name, s and s.id or nil) end)
@@ -29691,6 +29923,7 @@ New("Frame", {
 				for _, ev in ipairs(EVENTS) do
 					volSliders[ev.key] = vs:AddSlider(ev.name, 0, 100, vols[ev.key], function(v)
 						if type(v) == "number" then vols[ev.key] = v end
+                    if WindowObj._queuePrefs then WindowObj._queuePrefs() end
 					end, "%")
 				end
 				volHit.MouseButton1Click:Connect(function()
@@ -29727,7 +29960,7 @@ New("Frame", {
                 local addPlate = WindowObj._inputPlate({
 					title = "Add Sound", button = "Add", anchor = addBtn,
 					fields = {
-						{ key = "id", label = "Sound ID", placeholder = "Asset ID", numeric = true },
+						{ key = "id", label = "Sound ID", placeholder = "123456789", numeric = true },
 						{ key = "name", label = "Name", placeholder = "Optional" },
 					},
 					onSubmit = function(v)
@@ -29739,6 +29972,7 @@ New("Frame", {
 						while findSound(unique) do n = n + 1; unique = nm .. " (" .. tostring(n) .. ")" end
 						table.insert(customs, { name = unique, id = "rbxassetid://" .. num })
 						build()
+                    if WindowObj._queuePrefs then WindowObj._queuePrefs() end
 						selected = unique
                         paintSelection()
                         task.defer(function()
@@ -29777,7 +30011,13 @@ New("Frame", {
 
 				-- Saved with the config: assignments, volumes and custom sounds.
 				local key = options.id and ("hitsounds_" .. tostring(options.id)) or "hitsounds"
-				WindowObj._configExtras[key] = {
+                if WindowObj._configExtras[key] then
+                    local index=2
+                    while WindowObj._configExtras[key.."_"..index] do index+=1 end
+                    key=key.."_"..index
+                end
+				for _,slider in pairs(volSliders) do slider._audioPref=key end
+                WindowObj._configExtras[key] = {
 					get = function()
 						local out = { custom = {}, assign = {}, vol = {} }
 						for _, s in ipairs(customs) do table.insert(out.custom, { name = s.name, id = s.id }) end
@@ -29799,10 +30039,11 @@ New("Frame", {
 							if type(name) ~= "string" then name = nil end
 							if assign[ev.key] ~= name then assignEvent(ev.key, name) end
 							local v = type(d.vol) == "table" and tonumber(d.vol[ev.key]) or nil
-							if v then volSliders[ev.key]:Set(v) end
+							if v then vols[ev.key]=math.clamp(v,0,100); volSliders[ev.key]:Set(vols[ev.key]) end
 						end
 					end,
 				}
+                WindowObj._restorePref(key)
 				return controller
 			end
 
