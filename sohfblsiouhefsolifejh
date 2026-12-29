@@ -13065,9 +13065,10 @@ function Library._snowCap(gui, window, winObj)
 	local GuiService = game:GetService("GuiService")
 	local rng = Random.new()
 
-	local COL, MAX, CORNER, Z = 4, 17, 14, 9000
+	local COL, MAX, CORNER, Z = 4, 24, 14, 9000
 	local WHITE = Color3.fromRGB(244, 248, 255)
-	local SHADE = Color3.fromRGB(196, 211, 236)
+	local SHADE = Color3.fromRGB(198, 214, 242)
+	local BACK = Color3.fromRGB(150, 176, 222)
 
 	local function make(props, parent, round)
 		local frame = Instance.new("Frame")
@@ -13096,13 +13097,22 @@ function Library._snowCap(gui, window, winObj)
 	grab.Size = UDim2.new(1, 0, 0, MAX + 9)
 	grab.Parent = layer
 
+	local function tint(frame, top, bottom, rotation)
+		frame.BackgroundColor3 = Color3.new(1, 1, 1)
+		local gradient = Instance.new("UIGradient")
+		gradient.Rotation = rotation or 90
+		gradient.Color = ColorSequence.new(top, bottom)
+		gradient.Parent = frame
+		return frame
+	end
+
 	local count, width = 0, 0
 	local heights, columns = {}, {}
 
 	local function limit(i)
 		local x = (i - 0.5) / count * width
 		local edge = math.min(x, width - x)
-		return MAX * math.clamp((edge + 3) / 26, 0.2, 1)
+		return MAX * math.clamp((edge + 4) / 34, 0.25, 1)
 	end
 
 	local function drop(i)
@@ -13125,17 +13135,18 @@ function Library._snowCap(gui, window, winObj)
 				heights[i] = old[math.clamp(math.floor((i - 0.5) / count * oldCount) + 1, 1, oldCount)]
 			else
 				local x = i * COL
-				local natural = 7 + math.noise(x / 70, seed) * 7 + math.noise(x / 19, seed + 9) * 3
-				heights[i] = math.clamp(natural, 2, limit(i))
+				local natural = 12 + math.noise(x / 90, seed) * 11 + math.noise(x / 27, seed + 9) * 5
+				heights[i] = math.clamp(natural, 4, limit(i))
 			end
 			local root = make({ BackgroundTransparency = 1, Position = UDim2.new((i - 1) / count, 0, 0, 0), Size = UDim2.new(1 / count, 1, 0, 0) }, layer)
-			local body = make({ AnchorPoint = Vector2.new(0, 1), Size = UDim2.new(1, 0, 0, 0) }, root)
-			local cap = make({ AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(9, 9), ZIndex = Z + 1 }, root, true)
-			local under = make({ AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(7, 4), BackgroundColor3 = SHADE, ZIndex = Z + 2 }, root, true)
-			local column = { root = root, body = body, cap = cap, under = under, shown = -1 }
-			if rng:NextNumber() < 0.07 and i > 4 and i < count - 4 then
-				column.hang = make({ AnchorPoint = Vector2.new(0.5, 0), Size = UDim2.fromOffset(rng:NextInteger(6, 11), rng:NextInteger(6, 10)), ZIndex = Z + 3 }, root, true)
-			end
+			local far = make({ AnchorPoint = Vector2.new(0, 1), Size = UDim2.new(1, 0, 0, 0), BackgroundColor3 = BACK, ZIndex = Z - 2 }, root)
+			local farCap = make({ AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = BACK, ZIndex = Z - 2 }, root, true)
+			local body = tint(make({ AnchorPoint = Vector2.new(0, 1), Size = UDim2.new(1, 0, 0, 0), ZIndex = Z + 1 }, root), WHITE, SHADE)
+			local cap = make({ AnchorPoint = Vector2.new(0.5, 0.5), ZIndex = Z }, root, true)
+			local column = {
+				root = root, body = body, cap = cap, far = far, farCap = farCap, shown = -1,
+				wave = math.noise(i * COL / 46, seed + 31) * 9 + 4,
+			}
 			columns[i] = column
 		end
 	end
@@ -13146,19 +13157,21 @@ function Library._snowCap(gui, window, winObj)
 			local h = math.floor(heights[i] * 2 + 0.5) / 2
 			if h ~= column.shown then
 				column.shown = h
-				local base = math.floor(drop(i) + 0.5)
+				local base = math.floor(math.min(drop(i), 6) + 0.5)
 				local visible = h > 0.5
-				column.body.Visible, column.cap.Visible, column.under.Visible = visible, visible, visible
-				column.body.Position = UDim2.fromOffset(0, base + 1)
-				column.body.Size = UDim2.new(1, 0, 0, math.max(h - 2, 0) + 1)
-				local size = math.clamp(h + 2, 3, 9)
+				column.body.Visible, column.cap.Visible = visible, visible
+				column.far.Visible, column.farCap.Visible = visible, visible
+				local size = math.floor(math.clamp(h + 2, 4, 13))
 				column.cap.Size = UDim2.fromOffset(size, size)
 				column.cap.Position = UDim2.new(0.5, 0, 0, base - h + size / 2)
-				column.under.Position = UDim2.new(0.5, 0, 0, base + 1)
-				if column.hang then
-					column.hang.Visible = h > 5
-					column.hang.Position = UDim2.new(0.5, 0, 0, base - 2)
-				end
+				column.body.Position = UDim2.fromOffset(0, base + 2)
+				column.body.Size = UDim2.new(1, 0, 0, math.max(h + 2 - size / 2, 1))
+				local back = math.max(h + column.wave * math.min(h / 10, 1), 0)
+				local farSize = math.floor(math.clamp(back + 2, 4, 15))
+				column.farCap.Size = UDim2.fromOffset(farSize, farSize)
+				column.farCap.Position = UDim2.new(0.5, 0, 0, base - back + farSize / 2)
+				column.far.Position = UDim2.fromOffset(0, base + 1)
+				column.far.Size = UDim2.new(1, 0, 0, math.max(back + 1 - farSize / 2, 1))
 			end
 		end
 	end
@@ -13212,14 +13225,55 @@ function Library._snowCap(gui, window, winObj)
 	end
 
 	local ball
+	local function dropBall()
+		if not ball then return end
+		ball.frame:Destroy()
+		ball = nil
+	end
+
 	local function newBall(x, y)
-		if ball and ball.frame then ball.frame:Destroy() end
-		local frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(8, 8), ZIndex = Z + 7 }, layer, true)
-		local gradient = Instance.new("UIGradient")
-		gradient.Rotation = 65
-		gradient.Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(190, 206, 234))
-		gradient.Parent = frame
-		ball = { frame = frame, x = x, y = y, vx = 0, vy = 0, mass = 6, held = true, radius = 4, spin = 0 }
+		dropBall()
+		local holder = make({ BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 0), ZIndex = Z + 7 }, layer)
+		local shadow = make({ AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = BACK, BackgroundTransparency = 0.45, ZIndex = Z + 6 }, holder, true)
+		local core = tint(make({ AnchorPoint = Vector2.new(0.5, 0.5), ZIndex = Z + 9 }, holder, true), WHITE, SHADE, 70)
+		local lumps, dents = {}, {}
+		for i = 1, 14 do
+			lumps[i] = {
+				angle = i / 14 * math.pi * 2 + rng:NextNumber(-0.15, 0.15),
+				size = rng:NextNumber(0.46, 0.72),
+				frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), ZIndex = Z + 8 }, holder, true),
+			}
+		end
+		for i = 1, 6 do
+			dents[i] = {
+				angle = rng:NextNumber(0, 6.28),
+				reach = rng:NextNumber(0.15, 0.62),
+				size = rng:NextNumber(0.16, 0.34),
+				frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = SHADE, BackgroundTransparency = 0.5, ZIndex = Z + 10 }, holder, true),
+			}
+		end
+		ball = { frame = holder, shadow = shadow, core = core, lumps = lumps, dents = dents, x = x, y = y, vx = 0, vy = 0, mass = 14, held = true, radius = 6, spin = 0 }
+	end
+
+	local function drawBall()
+		local radius, spin = ball.radius, ball.spin
+		ball.frame.Position = UDim2.fromOffset(ball.x, ball.y)
+		ball.core.Size = UDim2.fromOffset(radius * 1.8, radius * 1.8)
+		ball.shadow.Size = UDim2.fromOffset(radius * 2.15, radius * 2.15)
+		ball.shadow.Position = UDim2.fromOffset(radius * 0.08, radius * 0.14)
+		for _, lump in ipairs(ball.lumps) do
+			local angle = lump.angle + spin
+			local low = (math.sin(angle) + 1) / 2
+			local size = radius * lump.size
+			lump.frame.Size = UDim2.fromOffset(size, size)
+			lump.frame.Position = UDim2.fromOffset(math.cos(angle) * (radius - size * 0.42), math.sin(angle) * (radius - size * 0.42))
+			lump.frame.BackgroundColor3 = WHITE:Lerp(SHADE, low * low)
+		end
+		for _, dent in ipairs(ball.dents) do
+			local angle = dent.angle + spin
+			dent.frame.Size = UDim2.fromOffset(radius * dent.size, radius * dent.size * 0.8)
+			dent.frame.Position = UDim2.fromOffset(math.cos(angle) * radius * dent.reach, math.sin(angle) * radius * dent.reach)
+		end
 	end
 
 	local function pointer()
@@ -13259,19 +13313,22 @@ function Library._snowCap(gui, window, winObj)
 			ball.vx += (dx / dt - ball.vx) * blend
 			ball.vy += (dy / dt - ball.vy) * blend
 			ball.x, ball.y = p.X, p.Y
-			if p.X >= 0 and p.X <= width and p.Y > -MAX - 14 and p.Y < 10 and ball.mass < 420 then
+			if p.X >= -ball.radius and p.X <= width + ball.radius and p.Y + ball.radius > -MAX - 8 and p.Y < 14 then
 				local centre = math.floor(p.X / width * count) + 1
-				local rate = (16 + math.min(math.abs(dx), 30) * 14) * dt
-				for i = centre - 3, centre + 3 do
-					if heights[i] and heights[i] > 0 then
-						local taken = math.min(heights[i], rate * (4 - math.abs(i - centre)) / 6)
+				local reach = math.max(3, math.ceil(ball.radius / COL))
+				local rolled = math.min(math.abs(dx), 40)
+				local rate = (20 + rolled * 16) * dt
+				for i = centre - reach, centre + reach do
+					if heights[i] and heights[i] > 1.5 then
+						local taken = math.min(heights[i] - 1.5, rate * (reach + 1 - math.abs(i - centre)) / (reach + 1))
 						heights[i] -= taken
-						ball.mass += taken * COL * 0.55
+						ball.mass += taken * COL * 0.6
 					end
 				end
-				if math.abs(dx) > 3 and rng:NextNumber() < 0.25 then burst(p.X, p.Y, 1, 70) end
+				ball.mass += rolled * 0.35
+				if rolled > 3 and rng:NextNumber() < 0.25 then burst(p.X, p.Y + math.min(ball.radius, -p.Y), 1, 70) end
 			end
-			ball.radius = math.clamp(2.5 + math.sqrt(ball.mass) * 0.75, 4, 18)
+			ball.radius = 2.5 + math.sqrt(ball.mass) * 0.75
 		else
 			ball.vy += 1300 * dt
 			ball.x += ball.vx * dt
@@ -13282,24 +13339,20 @@ function Library._snowCap(gui, window, winObj)
 			local landed = false
 			if ball.vy > 0 and ball.x > 0 and ball.x < width then
 				local i = math.clamp(math.floor(ball.x / width * count) + 1, 1, count)
-				local surface = drop(i) - heights[i] - ball.radius * 0.6
+				local surface = math.min(drop(i), 6) - heights[i] - ball.radius * 0.6
 				if ball.y >= surface and ball.y - ball.vy * dt < surface + 4 then
 					deposit(i, ball.mass / COL * 0.6)
 					landed = true
 				end
 			end
 			if landed or sx < 0 or sx > screen.X or sy > screen.Y - 40 then
-				burst(ball.x, ball.y, math.clamp(math.floor(ball.radius * 1.6), 8, 30), 180 + ball.radius * 9)
-				ball.frame:Destroy()
-				ball = nil
+				burst(ball.x, ball.y, math.clamp(math.floor(ball.radius * 1.4), 8, 45), math.min(180 + ball.radius * 8, 520))
+				dropBall()
 				return
 			end
 		end
-		ball.spin += ball.vx * dt * 0.9
-		local size = math.floor(ball.radius * 2 + 0.5)
-		ball.frame.Size = UDim2.fromOffset(size, size)
-		ball.frame.Position = UDim2.fromOffset(ball.x, ball.y)
-		ball.frame.Rotation = ball.spin
+		ball.spin += ball.vx * dt / math.max(ball.radius, 6)
+		drawBall()
 	end
 
 	local shownAlpha, clock, connection = 0, 0, nil
@@ -13314,7 +13367,7 @@ function Library._snowCap(gui, window, winObj)
 		if not open then
 			layer.Visible = false
 			shownAlpha = 0
-			if ball then ball.frame:Destroy() ball = nil end
+			dropBall()
 			return
 		end
 		dt = math.clamp(dt, 1 / 240, 1 / 30)
@@ -13342,10 +13395,15 @@ function Library._snowCap(gui, window, winObj)
 		for _, flake in ipairs(flakes) do
 			flake.y += flake.speed * dt
 			local x = flake.x + math.sin(clock * 1.3 + flake.phase) * flake.sway + wind
+			if ball and ball.held and (x - ball.x) ^ 2 + (flake.y - ball.y) ^ 2 < (ball.radius + flake.size) ^ 2 then
+				ball.mass += flake.size * 4
+				respawn(flake)
+				x = flake.x
+			end
 			if x >= 0 and x < width then
 				local i = math.clamp(math.floor(x / width * count) + 1, 1, count)
-				if flake.y >= drop(i) - heights[i] then
-					deposit(i, flake.size * 1.1)
+				if flake.y >= math.min(drop(i), 6) - heights[i] then
+					deposit(i, flake.size * 1.4)
 					respawn(flake)
 				end
 			elseif flake.y > 24 then
@@ -13359,7 +13417,7 @@ function Library._snowCap(gui, window, winObj)
 
 		stepBall(dt)
 		for i = 1, count do
-			if heights[i] < limit(i) * 0.4 then heights[i] += dt * 0.35 end
+			if heights[i] < limit(i) * 0.55 then heights[i] += dt * 1.1 end
 		end
 		relax()
 		paint()
