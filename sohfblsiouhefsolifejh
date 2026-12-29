@@ -3213,13 +3213,27 @@ Library._fxSet = function(key, fn)
 			Library._fxAcc = 0
 			Library._fxConn = RunService.Heartbeat:Connect(function(dt)
 				Library._fxAcc = Library._fxAcc + dt
+				local m, w = Library._fxMain, Library._fxWinObj
+				local shown = m and m.Parent and m.Visible and not (w and (w._menuOpen == false or w._unloaded))
+				local snow = Library._fxTasks.xmas
+				if snow and shown then
+					Library._fxSnowPend = math.min((Library._fxSnowPend or 0) + dt, 0.1)
+					Library._fxSnowClock = (Library._fxSnowClock or 0) + dt
+					if Library._fxSnowClock >= 1 / 120 then
+						Library._fxSnowClock = math.min(Library._fxSnowClock - 1 / 120, 1 / 120)
+						local pend = Library._fxSnowPend
+						Library._fxSnowPend = 0
+						pcall(snow, pend, (Library._fxTime or 0) + Library._fxAcc)
+					end
+				end
 				if Library._fxAcc < 0.05 then return end
 				local step = math.min(Library._fxAcc, 0.2)
 				Library._fxAcc = 0
-				local m, w = Library._fxMain, Library._fxWinObj
-				if not (m and m.Parent and m.Visible) or (w and (w._menuOpen == false or w._unloaded)) then return end
+				if not shown then return end
 				Library._fxTime = (Library._fxTime or 0) + step
-				for _, f in pairs(Library._fxTasks) do pcall(f, step, Library._fxTime) end
+				for key, f in pairs(Library._fxTasks) do
+					if key ~= "xmas" then pcall(f, step, Library._fxTime) end
+				end
 			end)
 		end
 	elseif Library._fxConn then
@@ -3426,7 +3440,8 @@ Library._xmasFrame = function(dt, t, move)
 		local e = math.clamp((s.y - 0.82) / 0.23, 0, 1)
 		if s.y < 0.06 then e = math.max(e, 1 - math.max(0, s.y + 0.05) / 0.11) end
 		s.r.o.BackgroundTransparency = 1 - (1 - s.r.b) * (1 - e) * k
-		s.o.Position = UDim2.new(s.x, math.sin((move and t or 0) * s.w + s.p) * s.a, s.y, 0)
+		local span = lay and math.max(1, lay.AbsoluteSize.X) or 1
+		s.o.Position = UDim2.fromScale(s.x + math.sin((move and t or 0) * s.w + s.p) * s.a / span, s.y)
 	end
 end
 
@@ -13086,6 +13101,10 @@ function Library._snowCap(gui, window, winObj)
 	end
 
 	local layer = make({ Name = "SnowCap", BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 0), Visible = false }, gui)
+	local sky = make({ BackgroundTransparency = 1, Size = UDim2.fromOffset(1000, 1000) }, layer)
+	local function at(x, y)
+		return UDim2.fromScale(x / 1000, y / 1000)
+	end
 	local grab = Instance.new("TextButton")
 	grab.Name = "SnowGrab"
 	grab.Text = ""
@@ -13219,7 +13238,7 @@ function Library._snowCap(gui, window, winObj)
 			bits[#bits + 1] = {
 				x = x, y = y, vx = math.cos(angle) * speed, vy = math.sin(angle) * speed,
 				life = rng:NextNumber(0.45, 0.9), age = 0,
-				frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(size, size), ZIndex = Z + 5 }, layer, true),
+				frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(size, size), ZIndex = Z + 5 }, sky, true),
 			}
 		end
 	end
@@ -13419,7 +13438,7 @@ function Library._snowCap(gui, window, winObj)
 
 	local function drawBall(item)
 		local radius = item.radius
-		item.frame.Position = UDim2.fromOffset(item.x, item.y)
+		item.frame.Position = at(item.x, item.y)
 		item.hit.Size = UDim2.fromOffset(radius * 2, radius * 2)
 		if item.base then
 			item.base.Size = UDim2.fromOffset(radius * 2.18, radius * 2.18)
@@ -13456,7 +13475,7 @@ function Library._snowCap(gui, window, winObj)
 	end
 
 	local function newBall(x, y)
-		local holder = make({ BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 0), ZIndex = Z + 7 }, layer)
+		local holder = make({ BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 0), ZIndex = Z + 7 }, sky)
 		local item = { frame = holder, x = x, y = y, mass = 14, spin = rng:NextNumber(0, 6.28) }
 		if art.base and art.shade then
 			local function picture(content, z)
@@ -13554,7 +13573,7 @@ function Library._snowCap(gui, window, winObj)
 
 	local function stick(frame, x1, y1, x2, y2, thick)
 		local dx, dy = x2 - x1, y2 - y1
-		frame.Position = UDim2.fromOffset((x1 + x2) / 2, (y1 + y2) / 2)
+		frame.Position = at((x1 + x2) / 2, (y1 + y2) / 2)
 		frame.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + thick * 0.5, thick)
 		frame.Rotation = math.deg(math.atan2(dy, dx))
 	end
@@ -13567,7 +13586,10 @@ function Library._snowCap(gui, window, winObj)
 			item.man = nil
 			local top = surfaceY(item.x)
 			item.placed = item.placed and top ~= nil and item.y > top
-			if item.frame.Parent then tier(item, 0) end
+			if item.frame.Parent then
+				tier(item, 0)
+				drawBall(item)
+			end
 		end
 	end
 
@@ -13575,6 +13597,7 @@ function Library._snowCap(gui, window, winObj)
 		low.radius = math.max(low.radius, 17)
 		mid.radius = math.clamp(mid.radius, 13, low.radius * 0.8)
 		head.radius = math.clamp(head.radius, 11, mid.radius * 0.82)
+		local from = { { low.x, low.y }, { mid.x, mid.y }, { head.x, head.y } }
 		mid.x, head.x = low.x, low.x
 		mid.y = low.y - (low.radius + mid.radius) * 0.8
 		head.y = mid.y - (mid.radius + head.radius) * 0.82
@@ -13586,8 +13609,9 @@ function Library._snowCap(gui, window, winObj)
 			drawBall(item)
 		end
 
-		local holder = make({ BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 0), ZIndex = Z + 7 }, layer)
-		local man = { frame = holder, balls = { low, mid, head }, phase = rng:NextNumber(0, 6) }
+		local holder = make({ BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = Z + 7 }, sky)
+		local man = { frame = holder, balls = { low, mid, head }, from = from, age = 0, phase = rng:NextNumber(0, 6),
+			blink = 2.6, wave = 0, rest = 0.5, face = {}, scarf = {} }
 		local function piece(color, z, round, radius)
 			local frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = color, ZIndex = z }, holder, round)
 			if radius then
@@ -13597,13 +13621,6 @@ function Library._snowCap(gui, window, winObj)
 			end
 			return frame
 		end
-		local function dot(x, y, size, color, z)
-			local frame = piece(color, z, true)
-			frame.Position = UDim2.fromOffset(x, y)
-			frame.Size = UDim2.fromOffset(size, size)
-			return frame
-		end
-
 		local function sprite(content, z, x, y, size, angle)
 			local label = Instance.new("ImageLabel")
 			label.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -13618,44 +13635,64 @@ function Library._snowCap(gui, window, winObj)
 		end
 		local textured = art.carrot ~= nil and art.scarf ~= nil and art.armRight ~= nil and art.armLeft ~= nil
 		local coal = Color3.fromRGB(28, 30, 38)
-		local hx, hy, hr = head.x, head.y, head.radius
+		local hr = head.radius
+		local hx, hy = head.x, head.y
+		local function part(kind, object, dx, dy, w, h, index, side)
+			local entry = { kind = kind, object = object, dx = dx, dy = dy, w = w, h = h, index = index, side = side }
+			man.face[#man.face + 1] = entry
+			object.Visible = false
+			return entry
+		end
 		for _, side in ipairs({ -1, 1 }) do
-			local ex, ey = hx + side * hr * 0.34, hy - hr * 0.26
-			dot(ex, ey, math.max(hr * 0.22, 3), coal, Z + 16)
-			dot(ex - hr * 0.04, ey - hr * 0.04, math.max(hr * 0.07, 1), Color3.new(1, 1, 1), Z + 17)
+			local ex, ey = side * hr * 0.34, -hr * 0.26
+			local size, glint = math.max(hr * 0.22, 3), math.max(hr * 0.07, 1)
+			part("eye", piece(coal, Z + 16, true), ex, ey, size, size)
+			part("glint", piece(Color3.new(1, 1, 1), Z + 17, true), ex - hr * 0.04, ey - hr * 0.04, glint, glint)
 		end
 		for i = 0, textured and -1 or 8 do
 			local t = i / 8
 			local shade = Color3.fromRGB(255, 140, 36):Lerp(Color3.fromRGB(214, 88, 20), t)
-			dot(hx + t * hr * 0.95, hy + hr * 0.02 + t * hr * 0.14, math.max(hr * 0.27 * (1 - t * 0.82), 1.5), shade, Z + 18)
+			local size = math.max(hr * 0.27 * (1 - t * 0.82), 1.5)
+			part("nose", piece(shade, Z + 18, true), t * hr * 0.95, hr * 0.02 + t * hr * 0.14, size, size)
 		end
 		for i = -2, 2 do
 			local a = i / 2
-			dot(hx + a * hr * 0.4, hy + hr * (0.5 - a * a * 0.17), math.max(hr * 0.11, 2), coal, Z + 16)
+			local size = math.max(hr * 0.11, 2)
+			part("smile", piece(coal, Z + 16, true), a * hr * 0.4, hr * (0.5 - a * a * 0.17), size, size, i + 2)
 		end
+		part("mouth", piece(coal, Z + 16, true), 0, hr * 0.46, hr * 0.3, hr * 0.38)
+		local gold = Color3.fromRGB(255, 208, 72)
+		part("bang", piece(gold, Z + 19, true), hr * 1.05, -hr * 1.35, math.max(hr * 0.2, 3), math.max(hr * 0.6, 8))
+		part("bang", piece(gold, Z + 19, true), hr * 1.05, -hr * 0.86, math.max(hr * 0.2, 3), math.max(hr * 0.2, 3))
 
 		if textured then
 			local size = hr * 1.55
 			local tilt = math.rad(9)
-			sprite(art.carrot, Z + 18, hx + math.cos(tilt) * size * 0.36, hy + hr * 0.04 + math.sin(tilt) * size * 0.36, size, 9)
-			sprite(art.scarf, Z + 15, hx, hy + hr * 1.31, hr * 2.1, 0)
+			part("nose", sprite(art.carrot, Z + 18, 0, 0, size, 9), math.cos(tilt) * size * 0.36, hr * 0.04 + math.sin(tilt) * size * 0.36, size, size)
+			man.cloth = sprite(art.scarf, Z + 15, hx, hy + hr * 1.31, hr * 2.1, 0)
+			man.cloth.Position = at(hx, hy + hr * 1.31)
+			man.clothY = hr * 1.31
+			man.cloth.Visible = false
 			local length = mid.radius * 1.55
 			man.left = sprite(art.armLeft, Z + 7, 0, 0, length / 0.9, 0)
 			man.right = sprite(art.armRight, Z + 7, 0, 0, length / 0.9, 0)
-			man.pose = function(label, side, angle)
+			man.pose = function(label, side, angle, grow, ox, oy)
 				local dx, dy = side * math.cos(angle), -math.sin(angle)
-				label.Position = UDim2.fromOffset(mid.x + side * mid.radius * 0.7 + dx * length / 2, mid.y - mid.radius * 0.1 + dy * length / 2)
+				local reach = length * grow
+				label.Visible = grow > 0.02
+				label.Size = UDim2.fromOffset(reach / 0.9, reach / 0.9)
+				label.Position = at(mid.x + ox + side * mid.radius * 0.7 + dx * reach / 2, mid.y + oy - mid.radius * 0.1 + dy * reach / 2)
 				label.Rotation = math.deg(math.atan2(side * dy, side * dx))
 			end
 		else
 			local red, dark = Color3.fromRGB(204, 44, 52), Color3.fromRGB(146, 26, 38)
 			local neck = hy + hr * 0.86
 			local band = piece(red, Z + 14, false, math.floor(hr * 0.18))
-			band.Position = UDim2.fromOffset(hx, neck)
+			band.Position = at(hx, neck)
 			band.Size = UDim2.fromOffset(hr * 1.6, hr * 0.36)
 			for i = -2, 2 do
 				local stripe = piece(dark, Z + 15, false)
-				stripe.Position = UDim2.fromOffset(hx + i * hr * 0.3, neck)
+				stripe.Position = at(hx + i * hr * 0.3, neck)
 				stripe.Size = UDim2.fromOffset(math.max(hr * 0.07, 1), hr * 0.34)
 				stripe.Rotation = 12
 			end
@@ -13666,15 +13703,23 @@ function Library._snowCap(gui, window, winObj)
 				stick(fringe, hx - hr * 0.68 + i * hr * 0.11, neck + hr * 0.95, hx - hr * 0.73 + i * hr * 0.13, neck + hr * 1.18, math.max(hr * 0.06, 1))
 			end
 
+			for _, child in ipairs(holder:GetChildren()) do
+				if child.ZIndex == Z + 14 or (child.ZIndex == Z + 15 and child:IsA("Frame")) then
+					man.scarf[#man.scarf + 1] = child
+					child.Visible = false
+				end
+			end
+
 			local wood = Color3.fromRGB(104, 68, 42)
 			local thick = math.max(mid.radius * 0.14, 2)
 			local function arm()
 				return { piece(wood, Z + 7, true), piece(wood, Z + 7, true), piece(wood, Z + 7, true) }
 			end
 			man.left, man.right = arm(), arm()
-			man.pose = function(parts, side, angle)
-				local sx, sy = mid.x + side * mid.radius * 0.7, mid.y - mid.radius * 0.1
-				local length = mid.radius * 1.5
+			man.pose = function(parts, side, angle, grow, ox, oy)
+				local sx, sy = mid.x + ox + side * mid.radius * 0.7, mid.y + oy - mid.radius * 0.1
+				local length = mid.radius * 1.5 * grow
+				for _, twigPart in ipairs(parts) do twigPart.Visible = grow > 0.02 end
 				local ex, ey = sx + side * math.cos(angle) * length, sy - math.sin(angle) * length
 				stick(parts[1], sx, sy, ex, ey, thick)
 				for n, spread in ipairs({ 0.75, -0.65 }) do
@@ -13684,7 +13729,8 @@ function Library._snowCap(gui, window, winObj)
 				end
 			end
 		end
-		man.pose(man.left, -1, 0.15)
+		man.pose(man.left, -1, 0.15, 0, 0, 0)
+		man.pose(man.right, 1, 0.15, 0, 0, 0)
 
 		for _, item in ipairs(man.balls) do item.man = man end
 		men[#men + 1] = man
@@ -13713,6 +13759,130 @@ function Library._snowCap(gui, window, winObj)
 		end
 	end
 
+	local function smooth(p)
+		p = math.clamp(p, 0, 1)
+		return p * p * p * (p * (p * 6 - 15) + 10)
+	end
+
+	local function spring(p)
+		p = math.clamp(p, 0, 1) - 1
+		return 1 + p * p * (2.7 * p + 1.7)
+	end
+
+	local function pulse(t, start, length)
+		local p = (t - start) / length
+		if p <= 0 or p >= 1 then return 0 end
+		return math.sin(p * math.pi)
+	end
+
+	local function animate(man, dt)
+		man.age += dt
+		local t = man.age
+		local low, mid, head = man.balls[1], man.balls[2], man.balls[3]
+		local hr = head.radius
+
+		local breath = math.sin(t * 1.7 + man.phase) * 0.7 * smooth((t - 1.8) / 1)
+		local jump = pulse(t, 0.5, 0.42)
+		local shift = {}
+		for level, item in ipairs(man.balls) do
+			local glide = 1 - smooth(t / 0.4)
+			local ox = (man.from[level][1] - item.x) * glide
+			local oy = (man.from[level][2] - item.y) * glide
+			if level == 2 then oy += breath * 0.5 - jump * hr * 0.16 end
+			if level == 3 then oy += breath - jump * hr * 0.42 end
+			local start = (level - 1) * 0.09
+			local squash = pulse(t, start, 0.2) * 0.14 - pulse(t, start + 0.2, 0.2) * 0.07
+			if level == 3 then squash += pulse(t, 0.92, 0.24) * 0.12 end
+			item.frame.Position = at(item.x + ox, item.y + oy)
+			if item.base then
+				local size = item.radius * 2.18
+				item.base.Size = UDim2.fromOffset(size * (1 + squash), size * (1 - squash))
+				item.shade.Size = item.base.Size
+			end
+			shift[level] = { ox, oy }
+		end
+
+		local surprise = smooth((t - 0.42) / 0.16) * (1 - smooth((t - 2.05) / 0.45))
+		man.blink -= dt
+		if man.blink < -0.16 then man.blink = rng:NextNumber(2.2, 5) end
+		local lid = man.blink < 0 and math.sin(-man.blink / 0.16 * math.pi) or 0
+		lid = math.max(lid, pulse(t, 1.45, 0.14), pulse(t, 1.68, 0.14))
+
+		local hx, hy = head.x + shift[3][1], head.y + shift[3][2]
+		for _, entry in ipairs(man.face) do
+			local dx, dy, w, h = entry.dx, entry.dy, entry.w, entry.h
+			local scale = 1
+			if entry.kind == "eye" or entry.kind == "glint" then
+				scale = spring((t - 0.38) / 0.3) * (1 + surprise * 0.45)
+				w *= scale
+				h *= scale * (1 - lid * 0.88)
+				if entry.kind == "glint" and lid > 0.4 then scale = 0 end
+			elseif entry.kind == "mouth" then
+				scale = spring((t - 0.48) / 0.26) * (1 - smooth((t - 2.05) / 0.3))
+				w *= scale
+				h *= scale * (1 + math.sin(t * 11) * 0.05)
+			elseif entry.kind == "smile" then
+				scale = spring((t - 2.2 - entry.index * 0.06) / 0.28)
+				w *= scale
+				h *= scale
+			elseif entry.kind == "nose" then
+				scale = spring((t - 0.68) / 0.34)
+				dx *= scale
+				w *= scale
+				h *= scale
+			elseif entry.kind == "bang" then
+				scale = spring((t - 0.55) / 0.25) * (1 - smooth((t - 1.75) / 0.3))
+				dy -= math.sin(t * 6) * hr * 0.05
+				w *= scale
+				h *= scale
+			end
+			entry.object.Visible = scale > 0.03
+			entry.object.Position = at(hx + dx, hy + dy)
+			entry.object.Size = UDim2.fromOffset(math.max(w, 0), math.max(h, 0))
+		end
+
+		local drape = smooth((t - 1.0) / 0.5)
+		if man.cloth then
+			man.cloth.Visible = drape > 0.01
+			man.cloth.ImageTransparency = 1 - drape
+			man.cloth.Position = at(hx, hy + man.clothY - (1 - spring((t - 1.0) / 0.55)) * hr * 0.9)
+		end
+		for _, object in ipairs(man.scarf) do object.Visible = drape > 0.5 end
+
+		local grow = spring((t - 0.6) / 0.4)
+		local startled = smooth((t - 0.62) / 0.28) * (1 - smooth((t - 2.0) / 0.7))
+		local idle = math.sin(t * 1.7 + man.phase - 0.7) * 0.055
+		local shiver = math.sin(t * 21) * 0.045 * startled * (1 - smooth((t - 1.2) / 0.5))
+
+		local lift, swing = 0, 0
+		if t > 2.7 then
+			if man.rest > 0 then
+				man.rest -= dt
+			else
+				man.wave += dt
+				local w = man.wave
+				lift = smooth(w / 0.6) * (1 - smooth((w - 2.1) / 0.75)) - pulse(w, 0, 0.2) * 0.1
+				local envelope = smooth((w - 0.35) / 0.45) * (1 - smooth((w - 1.7) / 0.6))
+				swing = math.sin((w - 0.35) * 10.5 - math.sin(w * 3.1) * 0.5) * 0.24 * envelope
+				if w >= 2.85 then man.wave, man.rest = 0, rng:NextNumber(2.2, 4.5) end
+			end
+		end
+
+		local ox, oy = shift[2][1], shift[2][2]
+		man.pose(man.right, 1, 0.15 + idle + startled * 0.95 + shiver + lift * 0.95 + swing, grow, ox, oy)
+		man.pose(man.left, -1, 0.15 + idle * 0.8 + startled * 0.95 - shiver - lift * 0.1 - swing * 0.08, grow, ox, oy)
+
+		if not man.puffed and t >= 0.12 then
+			man.puffed = true
+			burst(low.x, low.y - low.radius * 0.8, 9, 130)
+			burst(mid.x, mid.y - mid.radius * 0.8, 7, 110)
+		end
+		if not man.gasped and t >= 0.55 then
+			man.gasped = true
+			burst(head.x, head.y - head.radius, 12, 190)
+		end
+	end
+
 	local function stepMen(dt)
 		for i = #men, 1, -1 do
 			local man = men[i]
@@ -13723,9 +13893,7 @@ function Library._snowCap(gui, window, winObj)
 			if not whole then
 				disband(man)
 			else
-				man.phase += dt
-				local lift = math.clamp(math.sin(man.phase * 0.9) * 3 + 1.2, 0, 1)
-				man.pose(man.right, 1, 0.15 + lift * (0.95 + math.sin(man.phase * 9) * 0.32))
+				animate(man, dt)
 			end
 		end
 		findMan()
@@ -13856,15 +14024,15 @@ function Library._snowCap(gui, window, winObj)
 			for _, flake in ipairs(flakes) do respawn(flake, true) end
 		end
 		width = size.X
-		local at = window.AbsolutePosition - gui.AbsolutePosition
-		layer.Position = UDim2.fromOffset(at.X, at.Y)
+		local corner = window.AbsolutePosition - gui.AbsolutePosition
+		layer.Position = UDim2.fromOffset(corner.X, corner.Y)
 		layer.Size = UDim2.fromOffset(size.X, 0)
 		layer.Visible = true
 		shownAlpha = math.min(shownAlpha + dt * 4, 1)
 
 		if #flakes == 0 then
 			for i = 1, math.clamp(math.floor(width / 13), 24, 80) do
-				local flake = { frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), ZIndex = Z + 4 }, layer, true) }
+				local flake = { frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), ZIndex = Z + 4 }, sky, true) }
 				respawn(flake, true)
 				flakes[i] = flake
 			end
@@ -13887,7 +14055,7 @@ function Library._snowCap(gui, window, winObj)
 			elseif flake.y > 24 then
 				respawn(flake)
 			end
-			flake.frame.Position = UDim2.fromOffset(x, flake.y)
+			flake.frame.Position = at(x, flake.y)
 			local fadeIn = math.clamp((flake.y + 180) / 70, 0, 1)
 			local out = flake.y > 0 and math.clamp(flake.y / 24, 0, 1) or 0
 			flake.frame.BackgroundTransparency = 1 - (1 - flake.alpha) * fadeIn * (1 - out) * shownAlpha
@@ -13910,7 +14078,7 @@ function Library._snowCap(gui, window, winObj)
 				bit.vy += 620 * dt
 				bit.x += bit.vx * dt
 				bit.y += bit.vy * dt
-				bit.frame.Position = UDim2.fromOffset(bit.x, bit.y)
+				bit.frame.Position = at(bit.x, bit.y)
 				bit.frame.BackgroundTransparency = (bit.age / bit.life) ^ 2
 			end
 		end
