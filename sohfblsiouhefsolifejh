@@ -13224,90 +13224,220 @@ function Library._snowCap(gui, window, winObj)
 		end
 	end
 
+	local art = {}
+	local function paintArt(size, shader)
+		local image = game:GetService("AssetService"):CreateEditableImage({ Size = Vector2.new(size, size) })
+		local pixels = buffer.create(size * size * 4)
+		for py = 0, size - 1 do
+			for px = 0, size - 1 do
+				local r, g, b, a = shader((px + 0.5) / size * 2 - 1, (py + 0.5) / size * 2 - 1)
+				local at = (py * size + px) * 4
+				buffer.writeu8(pixels, at, math.clamp(math.floor(r), 0, 255))
+				buffer.writeu8(pixels, at + 1, math.clamp(math.floor(g), 0, 255))
+				buffer.writeu8(pixels, at + 2, math.clamp(math.floor(b), 0, 255))
+				buffer.writeu8(pixels, at + 3, math.clamp(math.floor(a * 255), 0, 255))
+			end
+		end
+		image:WritePixelsBuffer(Vector2.zero, Vector2.new(size, size), pixels)
+		return Content.fromObject(image)
+	end
+
+	pcall(function()
+		local function grain(u, v)
+			return math.noise(u * 3.1, v * 3.1, 0.37) * 0.55 + math.noise(u * 7.3, v * 7.3, 4.2) * 0.32 + math.noise(u * 17, v * 17, 9.6) * 0.2
+		end
+		art.base = paintArt(128, function(u, v)
+			local r = math.sqrt(u * u + v * v)
+			local cx, cy = u / math.max(r, 0.001), v / math.max(r, 0.001)
+			local edge = 0.91 + math.noise(cx * 2.6, cy * 2.6, 1.7) * 0.07 + math.noise(cx * 8, cy * 8, 5.1) * 0.045
+			local relief = grain(u, v) - grain(u - 0.06, v - 0.08)
+			local light = relief * 75 + math.noise(u * 1.8, v * 1.8, 2.2) * 9
+			if math.noise(u * 41, v * 41, 7.7) > 0.52 then light += 26 end
+			return 234 + light, 240 + light, 250 + light * 0.6, math.clamp((edge - r) * 34, 0, 1)
+		end)
+		art.shade = paintArt(128, function(u, v)
+			local r = math.sqrt(u * u + v * v)
+			local z = math.sqrt(math.max(1 - (r / 0.93) ^ 2, 0))
+			local lit = u / 0.93 * -0.46 + v / 0.93 * -0.62 + z * 0.64
+			local dark = math.clamp(0.82 - lit, 0, 1)
+			local rough = 1 + math.noise(u * 9, v * 9, 3.3) * 0.35
+			return 92, 122, 178, math.clamp(dark * 0.62 * rough, 0, 0.8) * math.clamp((0.95 - r) * 11, 0, 1)
+		end)
+	end)
+
 	local ball
-	local function dropBall()
-		if not ball then return end
-		ball.frame:Destroy()
-		ball = nil
+	local rest = {}
+
+	local function sizeBall(item)
+		item.radius = 2.5 + math.sqrt(item.mass) * 0.75
 	end
 
-	local function newBall(x, y)
-		dropBall()
-		local holder = make({ BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 0), ZIndex = Z + 7 }, layer)
-		local shadow = make({ AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = BACK, BackgroundTransparency = 0.45, ZIndex = Z + 6 }, holder, true)
-		local core = tint(make({ AnchorPoint = Vector2.new(0.5, 0.5), ZIndex = Z + 9 }, holder, true), WHITE, SHADE, 70)
-		local lumps, dents = {}, {}
-		for i = 1, 14 do
-			lumps[i] = {
-				angle = i / 14 * math.pi * 2 + rng:NextNumber(-0.15, 0.15),
-				size = rng:NextNumber(0.46, 0.72),
-				frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), ZIndex = Z + 8 }, holder, true),
-			}
-		end
-		for i = 1, 6 do
-			dents[i] = {
-				angle = rng:NextNumber(0, 6.28),
-				reach = rng:NextNumber(0.15, 0.62),
-				size = rng:NextNumber(0.16, 0.34),
-				frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = SHADE, BackgroundTransparency = 0.5, ZIndex = Z + 10 }, holder, true),
-			}
-		end
-		ball = { frame = holder, shadow = shadow, core = core, lumps = lumps, dents = dents, x = x, y = y, vx = 0, vy = 0, mass = 14, held = true, radius = 6, spin = 0 }
-	end
-
-	local function drawBall()
-		local radius, spin = ball.radius, ball.spin
-		ball.frame.Position = UDim2.fromOffset(ball.x, ball.y)
-		ball.core.Size = UDim2.fromOffset(radius * 1.8, radius * 1.8)
-		ball.shadow.Size = UDim2.fromOffset(radius * 2.15, radius * 2.15)
-		ball.shadow.Position = UDim2.fromOffset(radius * 0.08, radius * 0.14)
-		for _, lump in ipairs(ball.lumps) do
-			local angle = lump.angle + spin
-			local low = (math.sin(angle) + 1) / 2
-			local size = radius * lump.size
-			lump.frame.Size = UDim2.fromOffset(size, size)
-			lump.frame.Position = UDim2.fromOffset(math.cos(angle) * (radius - size * 0.42), math.sin(angle) * (radius - size * 0.42))
-			lump.frame.BackgroundColor3 = WHITE:Lerp(SHADE, low * low)
-		end
-		for _, dent in ipairs(ball.dents) do
-			local angle = dent.angle + spin
-			dent.frame.Size = UDim2.fromOffset(radius * dent.size, radius * dent.size * 0.8)
-			dent.frame.Position = UDim2.fromOffset(math.cos(angle) * radius * dent.reach, math.sin(angle) * radius * dent.reach)
+	local function drawBall(item)
+		local radius = item.radius
+		item.frame.Position = UDim2.fromOffset(item.x, item.y)
+		item.hit.Size = UDim2.fromOffset(radius * 2, radius * 2)
+		if item.base then
+			item.base.Size = UDim2.fromOffset(radius * 2.18, radius * 2.18)
+			item.base.Rotation = math.deg(item.spin)
+			item.shade.Size = item.base.Size
+		else
+			item.core.Size = UDim2.fromOffset(radius * 1.8, radius * 1.8)
+			for _, lump in ipairs(item.lumps) do
+				local angle = lump.angle + item.spin
+				local size = radius * lump.size
+				lump.frame.Size = UDim2.fromOffset(size, size)
+				lump.frame.Position = UDim2.fromOffset(math.cos(angle) * (radius - size * 0.42), math.sin(angle) * (radius - size * 0.42))
+			end
 		end
 	end
 
-	local function pointer()
+	local function pointer(touchInput)
+		if touchInput then return Vector2.new(touchInput.Position.X, touchInput.Position.Y) - window.AbsolutePosition end
 		return UIS:GetMouseLocation() - GuiService:GetGuiInset() - window.AbsolutePosition
 	end
 
 	local touch
-	grab.InputBegan:Connect(function(input)
+	local function pressed(input)
 		local kind = input.UserInputType
-		if kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch then return end
+		if kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch then return false end
 		touch = kind == Enum.UserInputType.Touch and input or nil
-		local p = pointer()
-		if touch then p = Vector2.new(input.Position.X, input.Position.Y) - window.AbsolutePosition end
+		return true
+	end
+
+	local function hold(item)
+		item.held, item.resting, item.placed, item.gentle = true, false, false, false
+		item.vx, item.vy = 0, 0
+		ball = item
+	end
+
+	local function newBall(x, y)
+		local holder = make({ BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 0), ZIndex = Z + 7 }, layer)
+		local item = { frame = holder, x = x, y = y, mass = 14, spin = rng:NextNumber(0, 6.28) }
+		if art.base and art.shade then
+			local function picture(content, z)
+				local label = Instance.new("ImageLabel")
+				label.AnchorPoint = Vector2.new(0.5, 0.5)
+				label.BackgroundTransparency = 1
+				label.ZIndex = z
+				label.ImageContent = content
+				label.Parent = holder
+				return label
+			end
+			item.base = picture(art.base, Z + 8)
+			item.shade = picture(art.shade, Z + 9)
+		else
+			item.core = tint(make({ AnchorPoint = Vector2.new(0.5, 0.5), ZIndex = Z + 9 }, holder, true), WHITE, SHADE, 70)
+			item.lumps = {}
+			for i = 1, 14 do
+				item.lumps[i] = {
+					angle = i / 14 * math.pi * 2 + rng:NextNumber(-0.15, 0.15),
+					size = rng:NextNumber(0.46, 0.72),
+					frame = tint(make({ AnchorPoint = Vector2.new(0.5, 0.5), ZIndex = Z + 8 }, holder, true), WHITE, SHADE, 70),
+				}
+			end
+		end
+		local hit = Instance.new("TextButton")
+		hit.Text = ""
+		hit.AutoButtonColor = false
+		hit.BackgroundTransparency = 1
+		hit.AnchorPoint = Vector2.new(0.5, 0.5)
+		hit.ZIndex = Z + 11
+		hit.Parent = holder
+		hit.InputBegan:Connect(function(input)
+			if ball or not pressed(input) then return end
+			local index = table.find(rest, item)
+			if index then table.remove(rest, index) end
+			hold(item)
+		end)
+		item.hit = hit
+		sizeBall(item)
+		hold(item)
+		drawBall(item)
+	end
+
+	local function shatter(item)
+		burst(item.x, item.y, math.clamp(math.floor(item.radius * 1.4), 8, 45), math.min(180 + item.radius * 8, 520))
+		item.frame:Destroy()
+	end
+
+	local function surfaceY(x)
+		if x < 0 or x > width or count == 0 then return nil end
+		local i = math.clamp(math.floor(x / width * count) + 1, 1, count)
+		return math.min(drop(i), 6) - heights[i], i
+	end
+
+	local function floorFor(item)
+		local best
+		for _, offset in ipairs({ 0, -0.45, 0.45 }) do
+			local y = surfaceY(item.x + offset * item.radius)
+			if y then
+				local centre = y - item.radius * (offset == 0 and 0.82 or 0.62)
+				if not best or centre < best then best = centre end
+			end
+		end
+		for _, other in ipairs(rest) do
+			if other ~= item and not other.placed and other.y > item.y then
+				local reach = (item.radius + other.radius) * 0.86
+				local dx = math.abs(item.x - other.x)
+				if dx < reach * 0.8 then
+					local centre = other.y - math.sqrt(reach * reach - dx * dx)
+					if not best or centre < best then best = centre end
+				end
+			end
+		end
+		return best
+	end
+
+	local function settle(item)
+		item.resting = true
+		rest[#rest + 1] = item
+		if #rest > 10 then shatter(table.remove(rest, 1)) end
+	end
+
+	grab.InputBegan:Connect(function(input)
+		if ball or not pressed(input) then return end
+		local p = pointer(touch)
 		local i = math.clamp(math.floor(p.X / math.max(width, 1) * count) + 1, 1, math.max(count, 1))
 		if heights[i] and heights[i] > 1 then newBall(p.X, p.Y) end
 	end)
+
+	local function release()
+		if not (ball and ball.held) then return end
+		local item = ball
+		item.held = false
+		item.vx = math.clamp(item.vx, -1500, 1500)
+		item.vy = math.clamp(item.vy, -1500, 1500)
+		item.gentle = item.vx * item.vx + item.vy * item.vy < 320 * 320
+		if item.gentle then
+			item.vx, item.vy = 0, 0
+			local top = surfaceY(item.x)
+			if top and item.y > top and item.y < window.AbsoluteSize.Y then
+				item.placed = true
+				settle(item)
+				ball = nil
+			end
+		end
+	end
 
 	local ended
 	ended = UIS.InputEnded:Connect(function(input)
 		local kind = input.UserInputType
 		if kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch then return end
-		if ball and ball.held then
-			ball.held = false
-			ball.vx = math.clamp(ball.vx, -1500, 1500)
-			ball.vy = math.clamp(ball.vy, -1500, 1500)
-		end
+		release()
 		touch = nil
 	end)
 
 	local function stepBall(dt)
+		for _, item in ipairs(rest) do
+			if not item.placed then
+				local target = floorFor(item)
+				if target then item.y += math.clamp(target - item.y, -60 * dt, 240 * dt) end
+				drawBall(item)
+			end
+		end
 		if not ball then return end
 		if ball.held then
-			local p = pointer()
-			if touch then p = Vector2.new(touch.Position.X, touch.Position.Y) - window.AbsolutePosition end
+			local p = pointer(touch)
 			local dx, dy = p.X - ball.x, p.Y - ball.y
 			local blend = math.min(dt * 18, 1)
 			ball.vx += (dx / dt - ball.vx) * blend
@@ -13326,33 +13456,41 @@ function Library._snowCap(gui, window, winObj)
 					end
 				end
 				ball.mass += rolled * 0.35
+				ball.spin += dx / math.max(ball.radius, 6)
 				if rolled > 3 and rng:NextNumber() < 0.25 then burst(p.X, p.Y + math.min(ball.radius, -p.Y), 1, 70) end
 			end
-			ball.radius = 2.5 + math.sqrt(ball.mass) * 0.75
+			sizeBall(ball)
 		else
 			ball.vy += 1300 * dt
 			ball.x += ball.vx * dt
 			ball.y += ball.vy * dt
+			ball.spin += ball.vx * dt / math.max(ball.radius, 6)
 			local screen = gui.AbsoluteSize
 			local sx = window.AbsolutePosition.X + ball.x
 			local sy = window.AbsolutePosition.Y + ball.y
-			local landed = false
-			if ball.vy > 0 and ball.x > 0 and ball.x < width then
-				local i = math.clamp(math.floor(ball.x / width * count) + 1, 1, count)
-				local surface = math.min(drop(i), 6) - heights[i] - ball.radius * 0.6
-				if ball.y >= surface and ball.y - ball.vy * dt < surface + 4 then
+			local floor = ball.vy > 0 and floorFor(ball) or nil
+			if floor and ball.y >= floor and ball.y - ball.vy * dt < floor + 8 then
+				ball.y = floor
+				if ball.gentle or ball.vy < 650 then
+					settle(ball)
+				else
+					local _, i = surfaceY(math.clamp(ball.x, 0, width))
 					deposit(i, ball.mass / COL * 0.6)
-					landed = true
+					shatter(ball)
+					ball = nil
+					return
 				end
+				drawBall(ball)
+				ball = nil
+				return
 			end
-			if landed or sx < 0 or sx > screen.X or sy > screen.Y - 40 then
-				burst(ball.x, ball.y, math.clamp(math.floor(ball.radius * 1.4), 8, 45), math.min(180 + ball.radius * 8, 520))
-				dropBall()
+			if sx < 0 or sx > screen.X or sy > screen.Y - 40 then
+				shatter(ball)
+				ball = nil
 				return
 			end
 		end
-		ball.spin += ball.vx * dt / math.max(ball.radius, 6)
-		drawBall()
+		drawBall(ball)
 	end
 
 	local shownAlpha, clock, connection = 0, 0, nil
@@ -13367,7 +13505,7 @@ function Library._snowCap(gui, window, winObj)
 		if not open then
 			layer.Visible = false
 			shownAlpha = 0
-			dropBall()
+			release()
 			return
 		end
 		dt = math.clamp(dt, 1 / 240, 1 / 30)
