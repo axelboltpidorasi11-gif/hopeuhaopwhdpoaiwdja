@@ -13229,6 +13229,7 @@ function Library._snowCap(gui, window, winObj)
 		local image = game:GetService("AssetService"):CreateEditableImage({ Size = Vector2.new(size, size) })
 		local pixels = buffer.create(size * size * 4)
 		for py = 0, size - 1 do
+			if py % 24 == 23 then task.wait() end
 			for px = 0, size - 1 do
 				local r, g, b, a = shader((px + 0.5) / size * 2 - 1, (py + 0.5) / size * 2 - 1)
 				local at = (py * size + px) * 4
@@ -13242,7 +13243,7 @@ function Library._snowCap(gui, window, winObj)
 		return Content.fromObject(image)
 	end
 
-	pcall(function()
+	task.spawn(pcall, function()
 		local function grain(u, v)
 			return math.noise(u * 3.1, v * 3.1, 0.37) * 0.55 + math.noise(u * 7.3, v * 7.3, 4.2) * 0.32 + math.noise(u * 17, v * 17, 9.6) * 0.2
 		end
@@ -13265,7 +13266,151 @@ function Library._snowCap(gui, window, winObj)
 		end)
 	end)
 
-	local ball
+	task.spawn(pcall, function()
+		local function segment(u, v, ax, ay, bx, by)
+			local dx, dy = bx - ax, by - ay
+			local t = math.clamp(((u - ax) * dx + (v - ay) * dy) / (dx * dx + dy * dy), 0, 1)
+			local ox, oy = u - ax - dx * t, v - ay - dy * t
+			local side = (dx * oy - dy * ox) >= 0 and 1 or -1
+			return math.sqrt(ox * ox + oy * oy), t, side
+		end
+
+		local limbs = {
+			{ -0.9, 0.04, -0.3, -0.01, 0.085, 0.068 },
+			{ -0.3, -0.01, 0.3, 0.05, 0.068, 0.056 },
+			{ 0.3, 0.05, 0.9, -0.03, 0.056, 0.028 },
+			{ 0.28, 0.05, 0.55, -0.24, 0.04, 0.024 },
+			{ 0.55, -0.24, 0.72, -0.34, 0.024, 0.011 },
+			{ 0.46, 0.05, 0.74, 0.27, 0.035, 0.012 },
+			{ -0.28, -0.01, -0.13, -0.15, 0.028, 0.012 },
+		}
+		local function branch(u, v)
+			local bestCover, bestTone, bestAcross = 0, 0, 0
+			for _, limb in ipairs(limbs) do
+				local dist, t = segment(u, v, limb[1], limb[2], limb[3], limb[4])
+				local radius = limb[5] + (limb[6] - limb[5]) * t + math.noise(u * 21, v * 21, 1.3) * 0.009
+				local cover = math.clamp((radius - dist) * 90 + 0.5, 0, 1)
+				if cover > bestCover then
+					local nx, ny = limb[2] - limb[4], limb[3] - limb[1]
+					local length = math.sqrt(nx * nx + ny * ny)
+					if ny < 0 then nx, ny = -nx, -ny end
+					local mx, my = u - limb[1], v - limb[2]
+					bestCover, bestAcross = cover, math.clamp((mx * nx + my * ny) / length / radius, -1, 1)
+					bestTone = math.noise(u * 7, v * 48, 2.9) * 42 + math.noise(u * 30, v * 30, 8.1) * 22
+				end
+			end
+			if bestCover <= 0 then return 0, 0, 0, 0 end
+			local light = math.sqrt(1 - bestAcross * bestAcross * 0.85) * 0.75 + 0.3 - bestAcross * 0.22
+			local r, g, b = (104 + bestTone) * light, (72 + bestTone * 0.8) * light, (48 + bestTone * 0.6) * light
+			if bestAcross < -0.45 + math.noise(u * 13, 0.4, 0.2) * 0.5 then
+				local frost = math.clamp(math.noise(u * 9, v * 9, 5.5) * 1.6 + 0.55, 0, 1)
+				r, g, b = r + (232 - r) * frost, g + (240 - g) * frost, b + (252 - b) * frost
+			end
+			return r, g, b, bestCover
+		end
+		art.armRight = paintArt(192, branch)
+		art.armLeft = paintArt(192, function(u, v) return branch(-u, v) end)
+
+		art.carrot = paintArt(192, function(u, v)
+			local t = math.clamp((u + 0.72) / 1.6, 0, 1)
+			local axis = 0.11 * t * t
+			local radius = 0.25 * (1 - t) ^ 0.8 + 0.022 + math.noise(u * 9, 0.3, 4.4) * 0.018
+			local ox = u - math.clamp(u, -0.72, 0.88)
+			local oy = v - axis
+			local dist = math.sqrt(ox * ox + oy * oy)
+			local cover = math.clamp((radius - dist) * 80 + 0.5, 0, 1)
+			if cover <= 0 then return 0, 0, 0, 0 end
+			local across = math.clamp(oy / radius, -1, 1)
+			local light = math.sqrt(1 - across * across * 0.8) * 0.62 + 0.42 - across * 0.2
+			local skin = math.noise(u * 26, v * 26, 6.6) * 18
+			local r, g, b = (244 + skin) * light, (122 + skin) * light, (26 + skin * 0.4) * light
+			local ring = math.noise(u * 17 + across * across * 1.4, 0.7, 3.1)
+			local patch = math.noise(u * 6, v * 11, 9.2)
+			if ring > 0.2 and patch > -0.12 then
+				local cut = math.clamp((ring - 0.2) * 3, 0, 1) * 0.42
+				r, g, b = r * (1 - cut), g * (1 - cut * 1.15), b * (1 - cut)
+			end
+			local shine = math.exp(-((across + 0.48) ^ 2) * 22) * 52 * (1 - t * 0.5)
+			return r + shine, g + shine * 0.85, b + shine * 0.55, cover
+		end)
+
+		local function wool(along, across, stripe)
+			local column = math.abs((across * 11) % 1 - 0.5)
+			local row = (along * 17 + column * 1.5) % 1
+			local stitch = math.sin(row * math.pi) * 0.3 + math.sin(math.abs((across * 11) % 1) * math.pi) * 0.16 + 0.64
+			local fuzz = math.noise(along * 60, across * 60, 1.9) * 0.16
+			local r, g, b = 188, 34, 44
+			if stripe then r, g, b = 232, 222, 204 end
+			local light = stitch + fuzz
+			return r * light * 1.1, g * light * 1.1, b * light * 1.1
+		end
+
+		art.scarf = paintArt(256, function(u, v)
+			local r, g, b, a = 0, 0, 0, 0
+			local function over(nr, ng, nb, na)
+				if na <= 0 then return end
+				local total = na + a * (1 - na)
+				r = (nr * na + r * a * (1 - na)) / total
+				g = (ng * na + g * a * (1 - na)) / total
+				b = (nb * na + b * a * (1 - na)) / total
+				a = total
+			end
+			local function tail(ax, ay, bx, by, half, dim, fuzzSeed)
+				local dx, dy = bx - ax, by - ay
+				local length = math.sqrt(dx * dx + dy * dy)
+				local along = ((u - ax) * dx + (v - ay) * dy) / length
+				local across = ((u - ax) * -dy + (v - ay) * dx) / length
+				across += math.sin(along * 7 + fuzzSeed) * 0.018
+				local width = half * (0.86 + 0.2 * math.clamp(along / length, 0, 1))
+				local edge = width - math.abs(across) + math.noise(along * 38, across * 38, fuzzSeed) * 0.012
+				if along >= 0 and along <= length then
+					local p = along / length
+					local wr, wg, wb = wool(along, across, (p > 0.66 and p < 0.74) or (p > 0.82 and p < 0.9))
+					local fold = dim * (1 - (across / width) ^ 2 * 0.34 + math.sin(across * 28 + along * 3) * 0.07)
+					over(wr * fold, wg * fold, wb * fold, math.clamp(edge * 90 + 0.5, 0, 1))
+				elseif along > length and along < length + 0.2 then
+					local strand = (across * 34 + math.noise(along * 14, across * 9, fuzzSeed) * 0.8) % 1
+					local drop = 0.12 + math.noise(math.floor(across * 34) * 0.37, 0.5, fuzzSeed) * 0.08
+					if edge > 0 and along < length + drop and strand > 0.22 and strand < 0.78 then
+						local shade = dim * (0.7 + math.sin(strand * math.pi) * 0.4)
+						over(178 * shade, 30 * shade, 40 * shade, 0.96)
+					end
+				end
+			end
+
+			local k = math.clamp(u / 0.84, -1, 1)
+			local mid = -0.47 + 0.17 * (1 - k * k)
+			local half = 0.165 - 0.035 * k * k
+			local ox = u - math.clamp(u, -0.76, 0.76)
+			local gap = math.sqrt(ox * ox + (v - mid) ^ 2)
+			over(40, 60, 108, math.clamp((half + 0.11 - math.sqrt(ox * ox + (v - mid - 0.06) ^ 2)) * 5, 0, 0.34))
+			tail(-0.3, -0.3, -0.16, 0.34, 0.12, 0.66, 4.2)
+			local cover = math.clamp((half - gap + math.noise(u * 34, v * 34, 2.2) * 0.012) * 90 + 0.5, 0, 1)
+			if cover > 0 then
+				local across = (v - mid) / half
+				local wr, wg, wb = wool(u * 0.9, v - mid, false)
+				local wrap = math.sqrt(math.max(1 - k * k * 0.55, 0))
+				local fold = wrap * (1.04 - across * across * 0.3 - across * 0.14)
+				local crease = math.exp(-((across - math.sin(u * 4.2) * 0.3) ^ 2) * 26) * 0.3
+				fold *= 1 - crease
+				over(wr * fold, wg * fold, wb * fold, cover)
+			end
+			over(30, 10, 24, math.clamp((0.27 - math.sqrt(((u + 0.4) / 1.1) ^ 2 + (v + 0.24) ^ 2)) * 5, 0, 0.45))
+			tail(-0.42, -0.27, -0.6, 0.55, 0.15, 1, 1.1)
+			local kx, ky = (u + 0.4) / 0.19, (v + 0.3) / 0.16
+			local knot = 1 - math.sqrt(kx * kx + ky * ky) + math.noise(u * 30, v * 30, 7.3) * 0.05
+			if knot > -0.05 then
+				local wr, wg, wb = wool(v * 0.8 + u * 0.5, u - v * 0.4, false)
+				local z = math.sqrt(math.clamp(1 - kx * kx - ky * ky, 0, 1))
+				local light = math.clamp(0.55 + z * 0.55 - ky * 0.18 - kx * 0.1, 0, 1.2)
+				light *= 1 - math.exp(-((kx + ky * 0.5) ^ 2) * 30) * 0.28
+				over(wr * light, wg * light, wb * light, math.clamp(knot * 16 + 0.5, 0, 1))
+			end
+			return r, g, b, a
+		end)
+	end)
+
+	local ball, disbandMan
 	local rest = {}
 
 	local function sizeBall(item)
@@ -13345,6 +13490,7 @@ function Library._snowCap(gui, window, winObj)
 		hit.Parent = holder
 		hit.InputBegan:Connect(function(input)
 			if ball or not pressed(input) then return end
+			if item.man then disbandMan(item.man) end
 			local index = table.find(rest, item)
 			if index then table.remove(rest, index) end
 			hold(item)
@@ -13376,7 +13522,7 @@ function Library._snowCap(gui, window, winObj)
 			end
 		end
 		for _, other in ipairs(rest) do
-			if other ~= item and not other.placed and other.y > item.y then
+			if other ~= item and other.y > item.y then
 				local reach = (item.radius + other.radius) * 0.86
 				local dx = math.abs(item.x - other.x)
 				if dx < reach * 0.8 then
@@ -13393,6 +13539,199 @@ function Library._snowCap(gui, window, winObj)
 		rest[#rest + 1] = item
 		if #rest > 10 then shatter(table.remove(rest, 1)) end
 	end
+
+	local men = {}
+
+	local function tier(item, level)
+		if item.base then
+			item.base.ZIndex = Z + 8 + level * 2
+			item.shade.ZIndex = Z + 9 + level * 2
+		else
+			item.core.ZIndex = Z + 9 + level * 2
+			for _, lump in ipairs(item.lumps) do lump.frame.ZIndex = Z + 8 + level * 2 end
+		end
+	end
+
+	local function stick(frame, x1, y1, x2, y2, thick)
+		local dx, dy = x2 - x1, y2 - y1
+		frame.Position = UDim2.fromOffset((x1 + x2) / 2, (y1 + y2) / 2)
+		frame.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + thick * 0.5, thick)
+		frame.Rotation = math.deg(math.atan2(dy, dx))
+	end
+
+	local function disband(man)
+		local index = table.find(men, man)
+		if index then table.remove(men, index) end
+		man.frame:Destroy()
+		for _, item in ipairs(man.balls) do
+			item.man = nil
+			local top = surfaceY(item.x)
+			item.placed = item.placed and top ~= nil and item.y > top
+			if item.frame.Parent then tier(item, 0) end
+		end
+	end
+
+	local function decorate(low, mid, head)
+		low.radius = math.max(low.radius, 17)
+		mid.radius = math.clamp(mid.radius, 13, low.radius * 0.8)
+		head.radius = math.clamp(head.radius, 11, mid.radius * 0.82)
+		mid.x, head.x = low.x, low.x
+		mid.y = low.y - (low.radius + mid.radius) * 0.8
+		head.y = mid.y - (mid.radius + head.radius) * 0.82
+		for level, item in ipairs({ low, mid, head }) do
+			item.mass = ((item.radius - 2.5) / 0.75) ^ 2
+			item.spin = 0
+			item.placed = true
+			tier(item, level - 1)
+			drawBall(item)
+		end
+
+		local holder = make({ BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 0), ZIndex = Z + 7 }, layer)
+		local man = { frame = holder, balls = { low, mid, head }, phase = rng:NextNumber(0, 6) }
+		local function piece(color, z, round, radius)
+			local frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = color, ZIndex = z }, holder, round)
+			if radius then
+				local corner = Instance.new("UICorner")
+				corner.CornerRadius = UDim.new(0, radius)
+				corner.Parent = frame
+			end
+			return frame
+		end
+		local function dot(x, y, size, color, z)
+			local frame = piece(color, z, true)
+			frame.Position = UDim2.fromOffset(x, y)
+			frame.Size = UDim2.fromOffset(size, size)
+			return frame
+		end
+
+		local function sprite(content, z, x, y, size, angle)
+			local label = Instance.new("ImageLabel")
+			label.AnchorPoint = Vector2.new(0.5, 0.5)
+			label.BackgroundTransparency = 1
+			label.ZIndex = z
+			label.ImageContent = content
+			label.Position = UDim2.fromOffset(x, y)
+			label.Size = UDim2.fromOffset(size, size)
+			label.Rotation = angle
+			label.Parent = holder
+			return label
+		end
+		local textured = art.carrot ~= nil and art.scarf ~= nil and art.armRight ~= nil and art.armLeft ~= nil
+		local coal = Color3.fromRGB(28, 30, 38)
+		local hx, hy, hr = head.x, head.y, head.radius
+		for _, side in ipairs({ -1, 1 }) do
+			local ex, ey = hx + side * hr * 0.34, hy - hr * 0.26
+			dot(ex, ey, math.max(hr * 0.22, 3), coal, Z + 16)
+			dot(ex - hr * 0.04, ey - hr * 0.04, math.max(hr * 0.07, 1), Color3.new(1, 1, 1), Z + 17)
+		end
+		for i = 0, textured and -1 or 8 do
+			local t = i / 8
+			local shade = Color3.fromRGB(255, 140, 36):Lerp(Color3.fromRGB(214, 88, 20), t)
+			dot(hx + t * hr * 0.95, hy + hr * 0.02 + t * hr * 0.14, math.max(hr * 0.27 * (1 - t * 0.82), 1.5), shade, Z + 18)
+		end
+		for i = -2, 2 do
+			local a = i / 2
+			dot(hx + a * hr * 0.4, hy + hr * (0.5 - a * a * 0.17), math.max(hr * 0.11, 2), coal, Z + 16)
+		end
+
+		if textured then
+			local size = hr * 1.55
+			local tilt = math.rad(9)
+			sprite(art.carrot, Z + 18, hx + math.cos(tilt) * size * 0.36, hy + hr * 0.04 + math.sin(tilt) * size * 0.36, size, 9)
+			sprite(art.scarf, Z + 15, hx, hy + hr * 1.31, hr * 2.1, 0)
+			local length = mid.radius * 1.55
+			man.left = sprite(art.armLeft, Z + 7, 0, 0, length / 0.9, 0)
+			man.right = sprite(art.armRight, Z + 7, 0, 0, length / 0.9, 0)
+			man.pose = function(label, side, angle)
+				local dx, dy = side * math.cos(angle), -math.sin(angle)
+				label.Position = UDim2.fromOffset(mid.x + side * mid.radius * 0.7 + dx * length / 2, mid.y - mid.radius * 0.1 + dy * length / 2)
+				label.Rotation = math.deg(math.atan2(side * dy, side * dx))
+			end
+		else
+			local red, dark = Color3.fromRGB(204, 44, 52), Color3.fromRGB(146, 26, 38)
+			local neck = hy + hr * 0.86
+			local band = piece(red, Z + 14, false, math.floor(hr * 0.18))
+			band.Position = UDim2.fromOffset(hx, neck)
+			band.Size = UDim2.fromOffset(hr * 1.6, hr * 0.36)
+			for i = -2, 2 do
+				local stripe = piece(dark, Z + 15, false)
+				stripe.Position = UDim2.fromOffset(hx + i * hr * 0.3, neck)
+				stripe.Size = UDim2.fromOffset(math.max(hr * 0.07, 1), hr * 0.34)
+				stripe.Rotation = 12
+			end
+			local tail = piece(red, Z + 15, false, math.floor(hr * 0.1))
+			stick(tail, hx - hr * 0.42, neck, hx - hr * 0.68, neck + hr * 0.95, hr * 0.34)
+			for i = -1, 1 do
+				local fringe = piece(dark, Z + 15, false)
+				stick(fringe, hx - hr * 0.68 + i * hr * 0.11, neck + hr * 0.95, hx - hr * 0.73 + i * hr * 0.13, neck + hr * 1.18, math.max(hr * 0.06, 1))
+			end
+
+			local wood = Color3.fromRGB(104, 68, 42)
+			local thick = math.max(mid.radius * 0.14, 2)
+			local function arm()
+				return { piece(wood, Z + 7, true), piece(wood, Z + 7, true), piece(wood, Z + 7, true) }
+			end
+			man.left, man.right = arm(), arm()
+			man.pose = function(parts, side, angle)
+				local sx, sy = mid.x + side * mid.radius * 0.7, mid.y - mid.radius * 0.1
+				local length = mid.radius * 1.5
+				local ex, ey = sx + side * math.cos(angle) * length, sy - math.sin(angle) * length
+				stick(parts[1], sx, sy, ex, ey, thick)
+				for n, spread in ipairs({ 0.75, -0.65 }) do
+					local bx, by = sx + (ex - sx) * 0.72, sy + (ey - sy) * 0.72
+					local twig = angle + spread
+					stick(parts[n + 1], bx, by, bx + side * math.cos(twig) * length * 0.34, by - math.sin(twig) * length * 0.34, thick * 0.65)
+				end
+			end
+		end
+		man.pose(man.left, -1, 0.15)
+
+		for _, item in ipairs(man.balls) do item.man = man end
+		men[#men + 1] = man
+	end
+
+	local function above(lower, upper)
+		local reach = lower.radius + upper.radius
+		local rise = lower.y - upper.y
+		return math.abs(lower.x - upper.x) < reach * 0.7 and rise > reach * 0.4 and rise < reach * 1.2
+	end
+
+	local function findMan()
+		for _, low in ipairs(rest) do
+			if not low.man then
+				for _, mid in ipairs(rest) do
+					if mid ~= low and not mid.man and above(low, mid) then
+						for _, head in ipairs(rest) do
+							if head ~= mid and head ~= low and not head.man and above(mid, head) and (head.placed or math.abs(head.y - (floorFor(head) or head.y)) < 3) then
+								decorate(low, mid, head)
+								return
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	local function stepMen(dt)
+		for i = #men, 1, -1 do
+			local man = men[i]
+			local whole = true
+			for _, item in ipairs(man.balls) do
+				if not table.find(rest, item) then whole = false end
+			end
+			if not whole then
+				disband(man)
+			else
+				man.phase += dt
+				local lift = math.clamp(math.sin(man.phase * 0.9) * 3 + 1.2, 0, 1)
+				man.pose(man.right, 1, 0.15 + lift * (0.95 + math.sin(man.phase * 9) * 0.32))
+			end
+		end
+		findMan()
+	end
+
+	disbandMan = disband
 
 	grab.InputBegan:Connect(function(input)
 		if ball or not pressed(input) then return end
@@ -13428,6 +13767,7 @@ function Library._snowCap(gui, window, winObj)
 	end)
 
 	local function stepBall(dt)
+		stepMen(dt)
 		for _, item in ipairs(rest) do
 			if not item.placed then
 				local target = floorFor(item)
