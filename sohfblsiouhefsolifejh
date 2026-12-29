@@ -1,3 +1,4 @@
+
 local _UiFiles = (function()
 local function normalize(path)
     assert(type(path) == "string", "expected a relative path")
@@ -13611,7 +13612,8 @@ function Library._snowCap(gui, window, winObj)
 
 		local holder = make({ BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = Z + 7 }, sky)
 		local man = { frame = holder, balls = { low, mid, head }, from = from, age = 0, phase = rng:NextNumber(0, 6),
-			blink = 2.6, wave = 0, rest = 0.5, face = {}, scarf = {} }
+			blink = 2.6, wave = 0, rest = 0.5, face = {}, scarf = {},
+			arm = 0, armSpeed = 0, lean = 0, leanSpeed = 0 }
 		local function piece(color, z, round, radius)
 			local frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = color, ZIndex = z }, holder, round)
 			if radius then
@@ -13775,11 +13777,63 @@ function Library._snowCap(gui, window, winObj)
 		return math.sin(p * math.pi)
 	end
 
+	local function greeting()
+		local keys, time = {}, 0
+		local function key(length, angle)
+			time += length
+			keys[#keys + 1] = { time, angle }
+		end
+		key(0.2, -0.22)
+		local high = rng:NextNumber(0.95, 1.15)
+		key(rng:NextNumber(0.34, 0.42), high)
+		local reach, side = rng:NextNumber(0.34, 0.42), 1
+		for _ = 1, rng:NextInteger(4, 6) do
+			key(rng:NextNumber(0.19, 0.27), high + side * reach * rng:NextNumber(0.8, 1.15))
+			side = -side
+			reach *= rng:NextNumber(0.82, 0.95)
+		end
+		key(rng:NextNumber(0.18, 0.4), high * 0.9)
+		key(0.3, 0.3)
+		key(0.45, 0)
+		return keys
+	end
+
 	local function animate(man, dt)
 		man.age += dt
 		local t = man.age
 		local low, mid, head = man.balls[1], man.balls[2], man.balls[3]
 		local hr = head.radius
+
+		local goal = 0
+		if t > 2.7 then
+			if man.rest > 0 then
+				man.rest -= dt
+			else
+				man.keys = man.keys or greeting()
+				man.wave += dt
+				for _, frameKey in ipairs(man.keys) do
+					if man.wave < frameKey[1] then
+						goal = frameKey[2]
+						break
+					end
+				end
+				if man.wave >= man.keys[#man.keys][1] then
+					man.keys, man.wave, man.rest = nil, 0, rng:NextNumber(1.8, 4.2)
+				end
+			end
+		end
+		-- springs give the arm its own weight: it overshoots and the body follows late
+		local steps = math.ceil(dt * 120)
+		local slice = dt / steps
+		for _ = 1, steps do
+			man.armSpeed += ((goal - man.arm) * 190 - man.armSpeed * 16) * slice
+			man.arm += man.armSpeed * slice
+			man.leanSpeed += ((man.arm - man.lean) * 38 - man.leanSpeed * 8.5) * slice
+			man.lean += man.leanSpeed * slice
+		end
+		local lean, happy = man.lean, math.clamp(man.lean, 0, 1)
+		local tilt = lean * 0.15 + math.sin(t * 0.8 + man.phase) * 0.025 * smooth((t - 2.6) / 1)
+		local cos, sin = math.cos(tilt), math.sin(tilt)
 
 		local breath = math.sin(t * 1.7 + man.phase) * 0.7 * smooth((t - 1.8) / 1)
 		local jump = pulse(t, 0.5, 0.42)
@@ -13788,8 +13842,14 @@ function Library._snowCap(gui, window, winObj)
 			local glide = 1 - smooth(t / 0.4)
 			local ox = (man.from[level][1] - item.x) * glide
 			local oy = (man.from[level][2] - item.y) * glide
-			if level == 2 then oy += breath * 0.5 - jump * hr * 0.16 end
-			if level == 3 then oy += breath - jump * hr * 0.42 end
+			if level == 2 then
+				ox += lean * mid.radius * 0.07
+				oy += breath * 0.5 - jump * hr * 0.16 - happy * 0.8
+			end
+			if level == 3 then
+				ox += lean * hr * 0.2
+				oy += breath - jump * hr * 0.42 - happy * 1.4
+			end
 			local start = (level - 1) * 0.09
 			local squash = pulse(t, start, 0.2) * 0.14 - pulse(t, start + 0.2, 0.2) * 0.07
 			if level == 3 then squash += pulse(t, 0.92, 0.24) * 0.12 end
@@ -13798,6 +13858,7 @@ function Library._snowCap(gui, window, winObj)
 				local size = item.radius * 2.18
 				item.base.Size = UDim2.fromOffset(size * (1 + squash), size * (1 - squash))
 				item.shade.Size = item.base.Size
+				if level == 3 then item.base.Rotation = math.deg(tilt) end
 			end
 			shift[level] = { ox, oy }
 		end
@@ -13815,7 +13876,7 @@ function Library._snowCap(gui, window, winObj)
 			if entry.kind == "eye" or entry.kind == "glint" then
 				scale = spring((t - 0.38) / 0.3) * (1 + surprise * 0.45)
 				w *= scale
-				h *= scale * (1 - lid * 0.88)
+				h *= scale * (1 - lid * 0.88) * (1 - happy * 0.3)
 				if entry.kind == "glint" and lid > 0.4 then scale = 0 end
 			elseif entry.kind == "mouth" then
 				scale = spring((t - 0.48) / 0.26) * (1 - smooth((t - 2.05) / 0.3))
@@ -13837,7 +13898,8 @@ function Library._snowCap(gui, window, winObj)
 				h *= scale
 			end
 			entry.object.Visible = scale > 0.03
-			entry.object.Position = at(hx + dx, hy + dy)
+			entry.object.Position = at(hx + dx * cos - dy * sin, hy + dx * sin + dy * cos)
+			if entry.kind == "nose" and man.cloth then entry.object.Rotation = 9 + math.deg(tilt) end
 			entry.object.Size = UDim2.fromOffset(math.max(w, 0), math.max(h, 0))
 		end
 
@@ -13845,7 +13907,9 @@ function Library._snowCap(gui, window, winObj)
 		if man.cloth then
 			man.cloth.Visible = drape > 0.01
 			man.cloth.ImageTransparency = 1 - drape
-			man.cloth.Position = at(hx, hy + man.clothY - (1 - spring((t - 1.0) / 0.55)) * hr * 0.9)
+			local hang = man.clothY - (1 - spring((t - 1.0) / 0.55)) * hr * 0.9
+			man.cloth.Rotation = math.deg(tilt) * 0.5
+			man.cloth.Position = at(hx - hang * sin * 0.5, hy + hang)
 		end
 		for _, object in ipairs(man.scarf) do object.Visible = drape > 0.5 end
 
@@ -13854,23 +13918,10 @@ function Library._snowCap(gui, window, winObj)
 		local idle = math.sin(t * 1.7 + man.phase - 0.7) * 0.055
 		local shiver = math.sin(t * 21) * 0.045 * startled * (1 - smooth((t - 1.2) / 0.5))
 
-		local lift, swing = 0, 0
-		if t > 2.7 then
-			if man.rest > 0 then
-				man.rest -= dt
-			else
-				man.wave += dt
-				local w = man.wave
-				lift = smooth(w / 0.6) * (1 - smooth((w - 2.1) / 0.75)) - pulse(w, 0, 0.2) * 0.1
-				local envelope = smooth((w - 0.35) / 0.45) * (1 - smooth((w - 1.7) / 0.6))
-				swing = math.sin((w - 0.35) * 10.5 - math.sin(w * 3.1) * 0.5) * 0.24 * envelope
-				if w >= 2.85 then man.wave, man.rest = 0, rng:NextNumber(2.2, 4.5) end
-			end
-		end
-
 		local ox, oy = shift[2][1], shift[2][2]
-		man.pose(man.right, 1, 0.15 + idle + startled * 0.95 + shiver + lift * 0.95 + swing, grow, ox, oy)
-		man.pose(man.left, -1, 0.15 + idle * 0.8 + startled * 0.95 - shiver - lift * 0.1 - swing * 0.08, grow, ox, oy)
+		local stretch = 1 + math.clamp(math.abs(man.armSpeed) * 0.008, 0, 0.05)
+		man.pose(man.right, 1, 0.15 + idle + startled * 0.95 + shiver + man.arm * 0.95, grow * stretch, ox, oy - happy * 2)
+		man.pose(man.left, -1, 0.15 + idle * 0.8 + startled * 0.95 - shiver - lean * 0.22, grow, ox, oy)
 
 		if not man.puffed and t >= 0.12 then
 			man.puffed = true
