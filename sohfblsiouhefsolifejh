@@ -14274,6 +14274,366 @@ function Library._snowCap(gui, window, winObj)
 		end
 	end
 
+	-- New Year scene: F1 three times
+	local show
+
+	local function shape(group, x1, y1, x2, y2, thick, color, z)
+		local part = { x1 = x1, y1 = y1, x2 = x2, y2 = y2, thick = thick, color = color, alpha = 1,
+			frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = color, BackgroundTransparency = 1, ZIndex = z }, group.stage, true) }
+		group.parts[#group.parts + 1] = part
+		return part
+	end
+
+	local function orb(group, x, y, radius, color, z)
+		return shape(group, x, y, x, y, radius * 2, color, z)
+	end
+
+	local function draw(group, ox, oy, scale, dir, alpha)
+		for _, part in ipairs(group.parts) do
+			local dx, dy = (part.x2 - part.x1) * dir * scale, (part.y2 - part.y1) * scale
+			local thick = part.thick * scale
+			part.frame.Position = at(ox + (part.x1 + part.x2) / 2 * dir * scale, oy + (part.y1 + part.y2) / 2 * scale)
+			part.frame.Size = UDim2.fromOffset(math.max(math.sqrt(dx * dx + dy * dy) + thick, 0), math.max(thick, 0))
+			part.frame.Rotation = math.deg(math.atan2(dy, dx))
+			part.frame.BackgroundTransparency = 1 - math.clamp(alpha * part.alpha, 0, 1)
+		end
+	end
+
+	local rgb = Color3.fromRGB
+
+	local function reindeer(stage, lead)
+		local deer = { stage = stage, parts = {}, legs = {} }
+		local hide, dark, horn = rgb(150, 98, 60), rgb(96, 62, 42), rgb(214, 180, 128)
+		for n, hip in ipairs({ -8, -4, 4, 8 }) do
+			deer.legs[n] = { hip = hip, part = shape(deer, hip, 3, hip, 14, 2.6, (n % 2 == 0) and hide or dark, Z + 30) }
+		end
+		shape(deer, -8, 0, 7, 0, 11, hide, Z + 31)
+		shape(deer, -5, 3, 5, 3, 5, rgb(214, 176, 138), Z + 32)
+		shape(deer, -13, -2, -15, -5, 3.5, rgb(236, 222, 204), Z + 32)
+		shape(deer, 7, -2, 12, -10, 5.5, hide, Z + 32)
+		shape(deer, 12, -12, 17, -10.5, 7, hide, Z + 33)
+		shape(deer, 10, -15, 7, -18, 2.6, dark, Z + 33)
+		for _, seg in ipairs({ { 12, -15, 10, -23 }, { 10.6, -20, 7, -23 }, { 14, -15, 17, -23 }, { 16, -20, 20, -22 } }) do
+			shape(deer, seg[1], seg[2], seg[3], seg[4], 1.6, horn, Z + 32)
+		end
+		orb(deer, 14, -13, 1.1, rgb(24, 20, 24), Z + 34)
+		shape(deer, 5, -6, 10, 2, 1.8, rgb(206, 44, 54), Z + 34)
+		orb(deer, 6.6, -2, 1.6, rgb(255, 210, 80), Z + 35)
+		if lead then
+			deer.glow = { orb(deer, 20, -10, 8, rgb(255, 60, 50), Z + 33), orb(deer, 20, -10, 5, rgb(255, 90, 70), Z + 34) }
+			orb(deer, 20, -10, 2.8, rgb(255, 46, 40), Z + 35)
+			orb(deer, 19.2, -10.9, 0.9, rgb(255, 210, 200), Z + 36)
+		else
+			orb(deer, 19.6, -10, 1.8, rgb(56, 34, 30), Z + 35)
+		end
+		return deer
+	end
+
+	local function sleigh(stage)
+		local g = { stage = stage, parts = {} }
+		local red, deep, gold, white = rgb(206, 36, 48), rgb(140, 20, 34), rgb(255, 202, 82), rgb(248, 250, 255)
+		shape(g, -24, 14, 16, 14, 2.6, gold, Z + 30)
+		shape(g, 16, 14, 23, 9, 2.6, gold, Z + 30)
+		shape(g, 23, 9, 19, 5, 2.4, gold, Z + 30)
+		shape(g, -14, 8, -16, 14, 2, gold, Z + 30)
+		shape(g, 9, 8, 11, 14, 2, gold, Z + 30)
+		orb(g, -15, -9, 9, rgb(126, 88, 54), Z + 31)
+		orb(g, -14, -17, 3.2, rgb(78, 170, 110), Z + 31)
+		orb(g, -20, -15, 2.8, rgb(80, 140, 230), Z + 31)
+		shape(g, -16, 3, 12, 3, 13, red, Z + 33)
+		shape(g, 12, 2, 19, -7, 5, red, Z + 33)
+		shape(g, -18, 1, -23, -11, 5.5, red, Z + 33)
+		shape(g, -21, -3, 16, -3, 2.2, gold, Z + 34)
+		shape(g, -12, 5, 8, 5, 2, deep, Z + 34)
+		shape(g, -1, -4, -1, -10, 11, red, Z + 32)
+		shape(g, -5, -6, 4, -6, 2.4, rgb(36, 28, 32), Z + 32)
+		orb(g, 0, -18, 5, rgb(244, 190, 158), Z + 33)
+		orb(g, 1.5, -13.5, 4, white, Z + 34)
+		orb(g, -2, -14.5, 3, white, Z + 34)
+		orb(g, 4, -15, 2.6, white, Z + 34)
+		orb(g, 2.2, -19.5, 0.9, rgb(30, 24, 30), Z + 34)
+		shape(g, -4, -22.5, 4, -22.5, 3, white, Z + 35)
+		shape(g, -1, -24, -6, -29, 5, red, Z + 34)
+		shape(g, -6, -29, -11, -26, 3, red, Z + 34)
+		orb(g, -12, -25, 2.4, white, Z + 35)
+		g.hand = shape(g, 2, -9, 9, -14, 3.4, red, Z + 36)
+		return g
+	end
+
+	local function fir(stage, height)
+		local tree = { stage = stage, parts = {}, bulbs = {}, star = {} }
+		shape(tree, 0, -6, 0, -1, 9, rgb(92, 60, 40), Z + 3)
+		local tiers = { { 0.1, 0.5, 0.33 }, { 0.34, 0.74, 0.27 }, { 0.58, 0.96, 0.2 } }
+		for n, tier_ in ipairs(tiers) do
+			local from, to, half = tier_[1] * height, tier_[2] * height, tier_[3] * height
+			local rows = math.ceil((to - from) / 3.2)
+			for row = 0, rows do
+				local f = row / rows
+				local wide = half * (1 - f) + 2
+				local y = -(from + (to - from) * f)
+				shape(tree, -wide, y, wide, y, 5, rgb(20, 74 + n * 12, 62 + n * 6):Lerp(rgb(52, 140, 100), f), Z + 4)
+			end
+			for i = -3, 3 do
+				local x = i / 3 * half
+				orb(tree, x, -from - (i % 2) * 1.5, 2.3, rgb(226, 240, 255), Z + 5)
+			end
+		end
+		local tones = { rgb(255, 72, 72), rgb(255, 206, 70), rgb(84, 190, 255), rgb(130, 255, 140), rgb(226, 120, 255) }
+		local lines = { { 0.17, 0.29, 0.29 }, { 0.3, 0.43, 0.2 }, { 0.43, 0.54, 0.22 }, { 0.56, 0.68, 0.15 }, { 0.68, 0.77, 0.12 }, { 0.8, 0.86, 0.07 } }
+		local index = 0
+		for n, line in ipairs(lines) do
+			for i = 0, 6 do
+				local f = i / 6
+				local side = n % 2 == 0 and -1 or 1
+				local x = (f * 2 - 1) * line[3] * height * side
+				local y = -(line[1] + (line[2] - line[1]) * f) * height + math.sin(f * math.pi) * 4
+				index += 1
+				local tone = tones[(index % #tones) + 1]
+				tree.bulbs[index] = { halo = orb(tree, x, y, 5, tone, Z + 6), core = orb(tree, x, y, 2.1, tone:Lerp(WHITE, 0.25), Z + 7), order = index }
+			end
+		end
+		local top = -height
+		tree.star[1] = orb(tree, 0, top, 10, rgb(255, 220, 110), Z + 6)
+		for i = 0, 4 do
+			local a = -math.pi / 2 + i * math.pi * 2 / 5
+			tree.star[#tree.star + 1] = shape(tree, 0, top, math.cos(a) * 8, top + math.sin(a) * 8, 3.2, rgb(255, 214, 72), Z + 7)
+		end
+		tree.star[#tree.star + 1] = orb(tree, 0, top, 3.4, rgb(255, 246, 200), Z + 8)
+		return tree
+	end
+
+	local function baby(stage)
+		local g = { stage = stage, parts = {} }
+		local snow, shade, coal = rgb(244, 248, 255), rgb(204, 220, 246), rgb(28, 30, 38)
+		g.left = shape(g, -6, -20, -13, -20, 1.8, rgb(104, 68, 42), Z + 9)
+		g.right = shape(g, 6, -20, 13, -20, 1.8, rgb(104, 68, 42), Z + 9)
+		orb(g, 0, -8, 10, shade, Z + 10)
+		orb(g, -1.2, -9.2, 8.4, snow, Z + 11)
+		orb(g, 0, -20, 7.6, shade, Z + 12)
+		orb(g, -0.9, -21, 6.4, snow, Z + 13)
+		orb(g, 0, -31, 6.4, shade, Z + 14)
+		orb(g, -0.7, -31.8, 5.4, snow, Z + 15)
+		shape(g, -4.5, -25.5, 4.5, -25.5, 3, rgb(58, 160, 96), Z + 16)
+		shape(g, 3, -25, 4.5, -19, 2.6, rgb(58, 160, 96), Z + 16)
+		g.eyes = { orb(g, -2.2, -32.5, 1.1, coal, Z + 17), orb(g, 2.2, -32.5, 1.1, coal, Z + 17) }
+		shape(g, 0, -30.5, 5, -29.8, 1.8, rgb(250, 130, 34), Z + 18)
+		for i = -1, 1 do orb(g, i * 1.8, -27.8 - math.abs(i) * 0.7, 0.6, coal, Z + 17) end
+		shape(g, -4.5, -36.5, 4.5, -36.5, 2.6, rgb(206, 36, 48), Z + 18)
+		shape(g, 0, -38, 3, -42, 4, rgb(206, 36, 48), Z + 17)
+		orb(g, 4, -43, 2, snow, Z + 18)
+		return g
+	end
+
+	local function endShow()
+		if not show then return end
+		show.stage:Destroy()
+		if show.man then show.man.rest, show.man.scene = 1, nil end
+		show = nil
+	end
+
+	local function startShow()
+		if show or ball or count == 0 then return end
+		local man = men[1]
+		if not man then
+			local x = width * 0.4
+			local top = surfaceY(x)
+			if not top then return end
+			local trio = {}
+			for n, mass in ipairs({ 420, 230, 130 }) do
+				newBall(x, top - 20)
+				local item = ball
+				ball, item.held, item.resting, item.placed = nil, false, true, true
+				item.mass = mass
+				sizeBall(item)
+				item.y = top - item.radius * 0.82
+				rest[#rest + 1] = item
+				trio[n] = item
+			end
+			decorate(trio[1], trio[2], trio[3])
+			man = men[#men]
+		end
+		if man.magic then return end
+
+		local stage = make({ BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = Z + 3 }, sky)
+		local low = man.balls[1]
+		local side = low.x < width / 2 and 1 or -1
+		local ground = low.y + low.radius * 0.85
+		show = {
+			stage = stage, man = man, side = side, ground = ground,
+			age = math.min(man.age - 2.8, 0), trail = {},
+			tree = fir(stage, 124),
+			treeX = low.x + side * (low.radius + 24),
+			dropX = low.x + side * (low.radius + 58),
+			sleigh = sleigh(stage), deer = { reindeer(stage, false), reindeer(stage, false), reindeer(stage, true) },
+			reins = { parts = {}, stage = stage }, box = { parts = {}, stage = stage }, lid = { parts = {}, stage = stage },
+			baby = baby(stage),
+		}
+		show.rein = shape(show.reins, 0, 0, 0, 0, 1.2, rgb(150, 40, 46), Z + 29)
+		shape(show.box, -9, -9, 9, -9, 17, rgb(206, 36, 48), Z + 19)
+		shape(show.box, 0, -16, 0, -2, 4, rgb(255, 206, 80), Z + 20)
+		shape(show.lid, -12, -19, 12, -19, 6, rgb(230, 56, 66), Z + 21)
+		shape(show.lid, 0, -21, 0, -18, 4, rgb(255, 206, 80), Z + 22)
+		shape(show.lid, 0, -22, -6, -27, 3.4, rgb(255, 206, 80), Z + 22)
+		shape(show.lid, 0, -22, 6, -27, 3.4, rgb(255, 206, 80), Z + 22)
+		man.scene, man.rest, man.keys, man.wave = true, 99, nil, 0
+	end
+
+	local function stepShow(dt)
+		if not show then return end
+		local man = show.man
+		if not table.find(men, man) then
+			show.man = nil
+			endShow()
+			return
+		end
+		show.age += dt
+		local t = show.age
+		if t < 0 then
+			man.rest = 99
+			draw(show.tree, show.treeX, show.ground, 1, 1, 0)
+			return
+		end
+		local side, ground = show.side, show.ground
+		local leave = 1 - smooth((t - 17) / 1.6)
+
+		-- the fir waits in the dark, then the garlands come on
+		local lit = smooth((t - 10.6) / 1.4)
+		local night = rgb(8, 22, 26)
+		for _, part in ipairs(show.tree.parts) do
+			part.frame.BackgroundColor3 = night:Lerp(part.color, 0.55 + lit * 0.45)
+		end
+		for _, bulb in ipairs(show.tree.bulbs) do
+			local on = smooth((t - 10.4 - bulb.order * 0.045) / 0.2)
+			local twinkle = 0.7 + math.sin(t * 5.5 - bulb.order * 0.9) * 0.3
+			bulb.core.alpha = on * (0.7 + twinkle * 0.3)
+			bulb.halo.alpha = on * twinkle * 0.34
+		end
+		local crown = spring((t - 12.4) / 0.6)
+		for n, part in ipairs(show.tree.star) do
+			part.alpha = math.clamp(crown, 0, 1) * (n == 1 and 0.28 + math.sin(t * 4) * 0.1 or 1)
+		end
+		draw(show.tree, show.treeX, ground, 0.94 + 0.06 * smooth(t / 1), 1, smooth(t / 1) * leave)
+
+		-- sleigh crosses the sky towards the drop point
+		local sky_ = math.max(-190, -(window.AbsolutePosition.Y - gui.AbsolutePosition.Y) + 44)
+		local travel = width + 420
+		local p = (t - 0.8) / 4.6
+		local dir = -side
+		local start = dir == 1 and -210 or width + 210
+		local x = start + dir * travel * p
+		local y = sky_ + math.sin(p * math.pi * 3) * 10
+		local flying = p > 0 and p < 1 and 1 or 0
+		show.sleigh.hand.y2 = -14 - math.sin(t * 9) * 3
+		draw(show.sleigh, x, y, 1.15, dir, flying)
+		for n, deer in ipairs(show.deer) do
+			local bob = math.sin(t * 11 + n * 1.3)
+			for k, leg in ipairs(deer.legs) do
+				local swing = math.sin(t * 11 + n * 1.3 + (k <= 2 and 0 or 2.4) + (k % 2) * 0.5) * 0.85
+				leg.part.x2, leg.part.y2 = leg.hip + math.sin(swing) * 11, 3 + math.cos(swing) * 11
+			end
+			if deer.glow then
+				local beat = 0.5 + math.sin(t * 7) * 0.5
+				deer.glow[1].alpha, deer.glow[2].alpha = 0.14 + beat * 0.14, 0.3 + beat * 0.2
+			end
+			draw(deer, x + dir * (22 + n * 40), y + bob * 2.6 - 2, 1.05, dir, flying)
+		end
+		show.rein.x1, show.rein.y1 = x + dir * 10, y - 16
+		show.rein.x2, show.rein.y2 = x + dir * 152, y - 6
+		draw(show.reins, 0, 0, 1, 1, flying * 0.9)
+
+		if flying == 1 and rng:NextNumber() < dt * 45 then
+			local size = rng:NextInteger(1, 3)
+			show.trail[#show.trail + 1] = { x = x - dir * 26, y = y + rng:NextNumber(-4, 14), age = 0,
+				frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(size, size), BackgroundColor3 = rgb(255, 222, 130), ZIndex = Z + 28 }, show.stage, true) }
+		end
+		for i = #show.trail, 1, -1 do
+			local spark = show.trail[i]
+			spark.age += dt
+			if spark.age > 1.1 then
+				spark.frame:Destroy()
+				table.remove(show.trail, i)
+			else
+				spark.y += 22 * dt
+				spark.frame.Position = at(spark.x, spark.y)
+				spark.frame.BackgroundTransparency = spark.age / 1.1
+			end
+		end
+
+		-- the present leaves the sleigh right above its landing spot
+		local release = 0.8 + 4.6 * math.clamp((show.dropX - dir * 45 - start) / (dir * travel), 0, 1)
+		if not show.releaseY and t >= release then show.releaseY = sky_ + 8 end
+		local fall = math.clamp((t - release) / 1.15, 0, 1)
+		local gx = show.dropX - dir * 45 * (1 - fall) ^ 2
+		local gy = show.releaseY and show.releaseY + (ground - show.releaseY) * fall * fall or sky_
+		local landed = release + 1.15
+		if fall >= 1 then
+			gy = ground - math.abs(math.sin((t - landed) * 11)) * 14 * math.max(1 - (t - landed) / 0.55, 0)
+			if not show.thud then
+				show.thud = true
+				burst(show.dropX, ground, 16, 150)
+			end
+		end
+		local hatch = landed + 1.5
+		local rattle = smooth((t - landed - 0.6) / 0.8) * (t < hatch and 1 or 0)
+		gx += math.sin(t * 46) * 2.2 * rattle
+		local boxAlpha = (show.releaseY and 1 or 0) * (1 - smooth((t - hatch - 0.5) / 0.6))
+		draw(show.box, gx, gy, 1, 1, boxAlpha)
+		local pop = math.max(t - hatch, 0)
+		draw(show.lid, gx + pop * 70 * side, gy - pop * 190 + pop * pop * 330, 1, 1, boxAlpha * (1 - smooth(pop / 0.8)))
+
+		if pop > 0 and not show.hatched then
+			show.hatched = true
+			burst(show.dropX, ground - 18, 18, 210)
+		end
+		local grow = spring(pop / 0.7)
+		local hop = pulse(t, hatch + 0.15, 0.55) * 20
+		local friend = show.baby
+		local hello = hatch + 1.3
+		local waving = smooth((t - hello) / 0.4) * (1 - smooth((t - hello - 3) / 0.5))
+		local again = smooth((t - 13.2) / 0.4) * (1 - smooth((t - 16) / 0.6))
+		local joy = math.max(waving, again)
+		-- the little one waves with the arm facing the big snowman
+		local arm, other = friend.left, friend.right
+		if side == -1 then arm, other = friend.right, friend.left end
+		local reach = side == -1 and 1 or -1
+		local angle = 0.05 + joy * (1.0 + math.sin(t * 10.5 + math.sin(t * 3) * 0.6) * 0.38)
+		arm.x2, arm.y2 = arm.x1 + reach * math.cos(angle) * 9, arm.y1 - math.sin(angle) * 9
+		local calm = math.sin(t * 2) * 0.08
+		other.x2, other.y2 = other.x1 - reach * math.cos(calm) * 8, other.y1 - math.sin(calm) * 8
+		local shut = (t % 3.1) < 0.13
+		for _, eye in ipairs(friend.eyes) do eye.alpha = shut and 0 or 1 end
+		draw(friend, show.dropX, ground - hop + math.sin(t * 6) * joy, math.max(grow, 0), 1, (pop > 0 and 1 or 0) * leave)
+
+		if not show.greeted and t >= hello then
+			show.greeted = true
+			man.rest, man.keys, man.wave, man.nod = 0, nil, 0, 0
+		end
+		if not show.cheered and t >= 13.2 then
+			show.cheered = true
+			man.rest, man.keys, man.wave = 0, nil, 0
+			burst(show.treeX, ground - 124, 22, 240)
+		end
+		if t < hello then man.rest = 99 end
+
+		if t > 18.7 then
+			for _, spark in ipairs(show.trail) do spark.frame:Destroy() end
+			endShow()
+		end
+	end
+
+	local presses, lastPress = 0, 0
+	local keys
+	keys = UIS.InputBegan:Connect(function(input)
+		if input.KeyCode ~= Enum.KeyCode.F1 or not layer.Visible then return end
+		local now = os.clock()
+		presses = (now - lastPress < 0.8) and presses + 1 or 1
+		lastPress = now
+		if presses >= 3 then
+			presses = 0
+			startShow()
+		end
+	end)
+
 	local function stepMen(dt)
 		for i = #men, 1, -1 do
 			local man = men[i]
@@ -14309,6 +14669,7 @@ function Library._snowCap(gui, window, winObj)
 			shatter(item)
 		end
 		stepDebris(dt)
+		stepShow(dt)
 		findMan()
 	end
 
@@ -14439,6 +14800,7 @@ function Library._snowCap(gui, window, winObj)
 		if winObj._unloaded or not layer.Parent or not window.Parent then
 			connection:Disconnect()
 			ended:Disconnect()
+			keys:Disconnect()
 			layer:Destroy()
 			return
 		end
