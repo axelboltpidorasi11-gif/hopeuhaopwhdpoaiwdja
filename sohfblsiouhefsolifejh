@@ -1,4 +1,3 @@
-
 local _UiFiles = (function()
 local function normalize(path)
     assert(type(path) == "string", "expected a relative path")
@@ -13934,6 +13933,204 @@ function Library._snowCap(gui, window, winObj)
 		end
 	end
 
+	local debris, crumbling = {}, {}
+
+	local function throw(objects, x, y, vx, vy, spin, height, life)
+		local parts = {}
+		for _, object in ipairs(objects) do
+			local px, py = object.Position.X.Scale * 1000, object.Position.Y.Scale * 1000
+			object.Parent = sky
+			parts[#parts + 1] = { object = object, dx = px - x, dy = py - y, turn = object.Rotation }
+		end
+		debris[#debris + 1] = { parts = parts, x = x, y = y, vx = vx, vy = vy, spin = spin, angle = 0,
+			height = height, age = 0, life = life, bounces = 0 }
+		return debris[#debris]
+	end
+
+	local function clump(x, y, radius, vx, vy, lift)
+		local objects = {}
+		local size = radius * 2.18
+		if art.base and art.shade then
+			for n, content in ipairs({ art.base, art.shade }) do
+				local label = Instance.new("ImageLabel")
+				label.AnchorPoint = Vector2.new(0.5, 0.5)
+				label.BackgroundTransparency = 1
+				label.ZIndex = Z + 13 + n
+				label.ImageContent = content
+				label.Size = UDim2.fromOffset(size, size)
+				label.Position = at(x, y)
+				label.Parent = sky
+				objects[n] = label
+			end
+			objects[1].Rotation = rng:NextNumber(0, 360)
+		else
+			objects[1] = tint(make({ AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(radius * 2, radius * 2),
+				Position = at(x, y), ZIndex = Z + 14 }, sky, true), WHITE, SHADE, 70)
+		end
+		local piece = throw(objects, x, y, vx, vy, rng:NextNumber(-5, 5), radius * 0.55, rng:NextNumber(3.2, 5))
+		piece.snow, piece.radius, piece.lift = true, radius, lift
+	end
+
+	local function crumble(item, pushX, pushY)
+		local r = item.radius
+		local amount = math.clamp(math.floor(r * 0.65), 7, 16)
+		for i = 1, amount do
+			local angle = i / amount * math.pi * 2 + rng:NextNumber(-0.4, 0.4)
+			local out = math.sqrt(rng:NextNumber(0.05, 1))
+			local dx, dy = math.cos(angle) * out * r * 0.7, math.sin(angle) * out * r * 0.7
+			local size = r * rng:NextNumber(0.2, 0.42) * (i <= 2 and 1.35 or 1)
+			clump(item.x + dx, item.y + dy, size,
+				dx * rng:NextNumber(3, 6) + pushX * rng:NextNumber(0.2, 0.55),
+				dy * 3 - rng:NextNumber(10, 120) + pushY * 0.12,
+				rng:NextNumber(0, r * 0.45))
+		end
+		burst(item.x, item.y, math.floor(r * 1.2), 130 + r * 4)
+		item.frame:Destroy()
+	end
+
+	local function collapse(man, pushX, pushY)
+		local index = table.find(men, man)
+		if not index then return end
+		table.remove(men, index)
+
+		local low, head = man.balls[1], man.balls[3]
+		local side = pushX >= 0 and 1 or -1
+		local function fling(objects, height, lift)
+			local first = objects[1]
+			if not first or not first.Visible then return end
+			local x, y = first.Position.X.Scale * 1000, first.Position.Y.Scale * 1000
+			local away = x >= head.x and 1 or -1
+			throw(objects, x, y, away * rng:NextNumber(30, 130) + pushX * 0.2, -rng:NextNumber(lift * 0.5, lift),
+				away * rng:NextNumber(2, 7), height, rng:NextNumber(3.5, 4.6))
+		end
+		for _, entry in ipairs(man.face) do
+			if entry.kind ~= "bang" then fling({ entry.object }, math.max(entry.h * 0.3, 1), 190) end
+		end
+		for _, arm in ipairs({ man.left, man.right }) do
+			fling(typeof(arm) == "table" and arm or { arm }, 3, 150)
+		end
+		if man.cloth then fling({ man.cloth }, head.radius * 0.35, 60) end
+		for _, object in ipairs(man.scarf) do fling({ object }, 2, 70) end
+		man.frame:Destroy()
+
+		for level, item in ipairs(man.balls) do
+			item.man = nil
+			item.hit:Destroy()
+			local at_ = table.find(rest, item)
+			if at_ then table.remove(rest, at_) end
+			crumbling[#crumbling + 1] = { item = item, delay = (3 - level) * 0.11, age = 0,
+				x = pushX * (level == 1 and 0.5 or 1) + side * 20 * (level - 1), y = pushY }
+		end
+		burst(head.x, head.y, 20, 240)
+		local _, column = surfaceY(math.clamp(low.x, 0, math.max(width, 0)))
+		if column then deposit(column, low.radius * 0.8) end
+	end
+
+	local function strike(item, fromX, fromY)
+		for _, man in ipairs(men) do
+			if man.age > 0.45 then
+				for _, part in ipairs(man.balls) do
+					local sx, sy = item.x - fromX, item.y - fromY
+					local span = sx * sx + sy * sy
+					local p = span > 0 and math.clamp(((part.x - fromX) * sx + (part.y - fromY) * sy) / span, 0, 1) or 1
+					local dx, dy = fromX + sx * p - part.x, fromY + sy * p - part.y
+					local reach = (item.radius + part.radius) * 0.94
+					if dx * dx + dy * dy < reach * reach then return man end
+				end
+			end
+		end
+	end
+
+	local function resting()
+		for _, man in ipairs(men) do
+			local head = man.balls[3]
+			if man.age > 0.45 then
+				for _, item in ipairs(rest) do
+					if not item.man and item.y < head.y + head.radius * 0.35 then
+						local dx, dy = item.x - head.x, item.y - head.y
+						local reach = (item.radius + head.radius) * 0.98
+						if dx * dx + dy * dy < reach * reach then return man, item end
+					end
+				end
+			end
+		end
+	end
+
+	local function stepDebris(dt)
+		for i = #crumbling, 1, -1 do
+			local entry = crumbling[i]
+			local item = entry.item
+			entry.age += dt
+			if entry.age >= entry.delay then
+				table.remove(crumbling, i)
+				crumble(item, entry.x, entry.y)
+			elseif item.base then
+				local squash = math.min(entry.age / math.max(entry.delay, 0.01), 1) * 0.24
+				local size = item.radius * 2.18
+				item.base.Size = UDim2.fromOffset(size * (1 + squash), size * (1 - squash))
+				item.shade.Size = item.base.Size
+				item.frame.Position = at(item.x, item.y + item.radius * squash)
+			end
+		end
+
+		for i = #debris, 1, -1 do
+			local piece = debris[i]
+			piece.age += dt
+			if not piece.still then
+				piece.vy += 900 * dt
+				piece.x += piece.vx * dt
+				piece.y += piece.vy * dt
+				piece.angle += piece.spin * dt
+			end
+			local top = surfaceY(piece.x)
+			if top then
+				local floor = top - piece.height - (piece.lift or 0)
+				if not piece.still and piece.vy > 0 and piece.y >= floor and piece.y - piece.vy * dt < floor + 14 then
+					piece.y = floor
+					piece.bounces += 1
+					if piece.bounces < 3 and piece.vy > 110 then
+						if piece.snow and piece.bounces == 1 then burst(piece.x, floor, 2, 70) end
+						piece.vy, piece.vx, piece.spin = -piece.vy * 0.22, piece.vx * 0.45, piece.spin * 0.4
+					else
+						piece.still = true
+					end
+				elseif piece.still then
+					piece.y += math.clamp(floor - piece.y, -20 * dt, 120 * dt)
+				end
+			else
+				piece.still = false
+			end
+
+			local melt = math.clamp((piece.age - piece.life) / 1.3, 0, 1)
+			local scale = 1 - melt * 0.6
+			local sink = melt * piece.height * 1.6
+			local cos, sin = math.cos(piece.angle), math.sin(piece.angle)
+			for n, part in ipairs(piece.parts) do
+				local object = part.object
+				object.Position = at(piece.x + part.dx * cos - part.dy * sin, piece.y + part.dx * sin + part.dy * cos + sink)
+				if not (piece.snow and n == 2) then object.Rotation = part.turn + math.deg(piece.angle) end
+				if object:IsA("ImageLabel") then
+					object.ImageTransparency = melt
+				else
+					object.BackgroundTransparency = melt
+				end
+				if piece.snow then
+					local size = piece.radius * (object:IsA("ImageLabel") and 2.18 or 2) * scale
+					object.Size = UDim2.fromOffset(size, size)
+				end
+			end
+
+			if melt >= 1 or piece.y > window.AbsoluteSize.Y + 200 then
+				if piece.snow and melt >= 1 then
+					local _, column = surfaceY(piece.x)
+					if column then deposit(column, piece.radius * 0.35) end
+				end
+				for _, part in ipairs(piece.parts) do part.object:Destroy() end
+				table.remove(debris, i)
+			end
+		end
+	end
+
 	local function stepMen(dt)
 		for i = #men, 1, -1 do
 			local man = men[i]
@@ -13947,6 +14144,15 @@ function Library._snowCap(gui, window, winObj)
 				animate(man, dt)
 			end
 		end
+		local hit, item = resting()
+		if hit then
+			local head = hit.balls[3]
+			collapse(hit, (head.x - item.x) * 9, 120)
+			local index = table.find(rest, item)
+			if index then table.remove(rest, index) end
+			shatter(item)
+		end
+		stepDebris(dt)
 		findMan()
 	end
 
@@ -14024,6 +14230,13 @@ function Library._snowCap(gui, window, winObj)
 			ball.x += ball.vx * dt
 			ball.y += ball.vy * dt
 			ball.spin += ball.vx * dt / math.max(ball.radius, 6)
+			local man = strike(ball, ball.x - ball.vx * dt, ball.y - ball.vy * dt)
+			if man then
+				collapse(man, ball.vx * 0.6 + (man.balls[3].x - ball.x) * 6, math.max(ball.vy, 100))
+				shatter(ball)
+				ball = nil
+				return
+			end
 			local screen = gui.AbsoluteSize
 			local sx = window.AbsolutePosition.X + ball.x
 			local sy = window.AbsolutePosition.Y + ball.y
