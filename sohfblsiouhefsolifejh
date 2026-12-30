@@ -13429,7 +13429,7 @@ function Library._snowCap(gui, window, winObj)
 		end)
 	end)
 
-	local ball, disbandMan
+	local ball, disbandMan, tap
 	local rest = {}
 
 	local function sizeBall(item)
@@ -13508,7 +13508,12 @@ function Library._snowCap(gui, window, winObj)
 		hit.ZIndex = Z + 11
 		hit.Parent = holder
 		hit.InputBegan:Connect(function(input)
-			if ball or not pressed(input) then return end
+			if ball or tap or not pressed(input) then return end
+			-- the head waits a moment to tell a tap from a grab
+			if item.man and item == item.man.balls[3] then
+				tap = { item = item, from = pointer(touch), began = os.clock() }
+				return
+			end
 			if item.man then disbandMan(item.man) end
 			local index = table.find(rest, item)
 			if index then table.remove(rest, index) end
@@ -13797,14 +13802,133 @@ function Library._snowCap(gui, window, winObj)
 		return keys
 	end
 
+	local function startMagic(man)
+		local magic = { age = 0, motes = {}, ribbons = {}, rays = {}, glows = {} }
+		local tones = { Color3.fromRGB(96, 255, 196), Color3.fromRGB(104, 196, 255), Color3.fromRGB(190, 132, 255) }
+		for band, tone in ipairs(tones) do
+			for i = 1, 26 do
+				local frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = tone, BackgroundTransparency = 1, ZIndex = Z + 3 }, man.frame)
+				local fade = Instance.new("UIGradient")
+				fade.Rotation = 90
+				fade.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.62, 0), NumberSequenceKeypoint.new(1, 1) })
+				fade.Parent = frame
+				magic.ribbons[#magic.ribbons + 1] = { frame = frame, band = band, i = i }
+			end
+		end
+		for i = 1, 90 do
+			magic.motes[i] = {
+				frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), BackgroundTransparency = 1, ZIndex = Z + 20 }, man.frame, true),
+				phase = i * 2.39996, delay = i / 90 * 1.1, size = rng:NextInteger(2, 3),
+				angle = rng:NextNumber(0, 6.28), speed = rng:NextNumber(30, 120), twinkle = rng:NextNumber(7, 14),
+			}
+		end
+		for i = 1, 3 do
+			magic.glows[i] = make({ AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = Color3.fromRGB(255, 226, 140), BackgroundTransparency = 1, ZIndex = Z + 18 }, man.frame, true)
+		end
+		for i = 1, 4 do
+			local frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = Color3.fromRGB(255, 244, 200), BackgroundTransparency = 1, ZIndex = Z + 19 }, man.frame, true)
+			local fade = Instance.new("UIGradient")
+			fade.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1) })
+			fade.Parent = frame
+			magic.rays[i] = frame
+		end
+		man.magic = magic
+	end
+
+	local function stepMagic(man, dt)
+		local magic = man.magic
+		magic.age += dt
+		local t = magic.age
+		local low, head = man.balls[1], man.balls[3]
+		local cx, ground = low.x, low.y + low.radius * 0.6
+		local sx, sy = head.x, head.y - head.radius - 30
+		local shine = smooth((t - 0.2) / 1) * (1 - smooth((t - 4.4) / 1.3))
+
+		for _, slice in ipairs(magic.ribbons) do
+			local i, band = slice.i, slice.band
+			local side = (i - 13.5) / 13
+			local wave = math.sin(i * 0.34 + t * 1.9 + band * 2.1)
+			local tall = 34 + math.sin(i * 0.6 - t * 1.3 + band) * 14 + band * 4
+			slice.frame.Position = at(cx + (i - 13.5) * 6 + (band - 2) * 9, sy + band * 9 - 8 + wave * 9 + side * side * 26)
+			slice.frame.Size = UDim2.fromOffset(6, tall)
+			slice.frame.BackgroundTransparency = 1 - shine * 0.5 * math.max(1 - side * side, 0) * (0.75 + wave * 0.25)
+		end
+
+		local ice, gold = Color3.fromRGB(150, 214, 255), Color3.fromRGB(255, 218, 110)
+		for _, mote in ipairs(magic.motes) do
+			local climb = smooth((t - mote.delay) / 1.5)
+			local x, y, alpha, size, front
+			if t < 3 then
+				local turn = mote.phase + t * 4.6
+				local wide = low.radius * 2 * (1 - climb * 0.55)
+				x = cx + math.cos(turn) * wide
+				y = ground + (sy - ground) * climb + math.sin(turn) * wide * 0.24
+				local gather = smooth((t - 2.4) / 0.6)
+				x, y = x + (sx - x) * gather, y + (sy - y) * gather
+				front = math.sin(turn) > 0
+				size = mote.size * (front and 1.25 or 0.8)
+				alpha = smooth((t - mote.delay) / 0.2) * (front and 1 or 0.55)
+				mote.frame.BackgroundColor3 = WHITE:Lerp(ice, math.min(climb * 2, 1)):Lerp(gold, math.clamp(climb * 2 - 1, 0, 1))
+			else
+				local age = t - 3
+				local far = mote.speed * (1 - math.exp(-age * 2.2)) / 1.6
+				x = sx + math.cos(mote.angle) * far + math.sin(age * 2 + mote.phase) * 3
+				y = sy + math.sin(mote.angle) * far * 0.75 + age * age * 14
+				front = true
+				size = mote.size
+				alpha = (1 - smooth((age - 1.2) / 1.5)) * (0.65 + math.sin(t * mote.twinkle + mote.phase) * 0.35)
+				mote.frame.BackgroundColor3 = (mote.size == 2 and ice or gold)
+			end
+			mote.frame.ZIndex = front and Z + 20 or Z + 6
+			mote.frame.Position = at(x, y)
+			mote.frame.Size = UDim2.fromOffset(size, size)
+			mote.frame.BackgroundTransparency = 1 - math.clamp(alpha, 0, 1)
+		end
+
+		local born = spring((t - 2.55) / 0.5)
+		local fade = 1 - smooth((t - 3.7) / 0.8)
+		local flash = pulse(t, 2.9, 0.45)
+		local beat = 1 + math.sin(t * 8) * 0.08
+		for i, glow in ipairs(magic.glows) do
+			local size = math.max((8 + i * 9) * born * beat + flash * i * 14, 0)
+			glow.Position = at(sx, sy)
+			glow.Size = UDim2.fromOffset(size, size)
+			glow.BackgroundTransparency = 1 - fade * math.clamp(born, 0, 1) * (0.55 - i * 0.13)
+		end
+		for i, ray in ipairs(magic.rays) do
+			local long = (i % 2 == 1 and 46 or 26) * born * beat + flash * 40
+			ray.Position = at(sx, sy)
+			ray.Size = UDim2.fromOffset(math.max(long, 0), 3)
+			ray.Rotation = (i - 1) * 45 + smooth((t - 2.5) / 2.2) * 90
+			ray.BackgroundTransparency = 1 - fade * math.clamp(born, 0, 1)
+		end
+
+		if t >= 5.9 then
+			man.frame.Visible = true
+			for _, group in ipairs({ magic.ribbons, magic.motes }) do
+				for _, entry in ipairs(group) do entry.frame:Destroy() end
+			end
+			for _, object in ipairs(magic.glows) do object:Destroy() end
+			for _, object in ipairs(magic.rays) do object:Destroy() end
+			man.magic = nil
+			man.rest = 0.6
+		end
+	end
+
 	local function animate(man, dt)
 		man.age += dt
 		local t = man.age
 		local low, mid, head = man.balls[1], man.balls[2], man.balls[3]
 		local hr = head.radius
 
-		local goal = 0
-		if t > 2.7 then
+		local goal, joy, hop = 0, 0, 0
+		if man.magic then
+			local m = man.magic.age
+			joy = smooth((m - 0.1) / 0.4) * (1 - smooth((m - 4.6) / 0.8))
+			goal = joy * (0.9 + math.sin(m * 6) * 0.18)
+			hop = pulse(m, 3.0, 0.42) + pulse(m, 3.5, 0.36) * 0.6
+			man.keys, man.wave = nil, 0
+		elseif t > 2.7 then
 			if man.rest > 0 then
 				man.rest -= dt
 			else
@@ -13837,6 +13961,7 @@ function Library._snowCap(gui, window, winObj)
 		local breath = math.sin(t * 1.7 + man.phase) * 0.7 * smooth((t - 1.8) / 1)
 		local jump = pulse(t, 0.5, 0.42)
 		local shift = {}
+		jump += hop * 0.85
 		for level, item in ipairs(man.balls) do
 			local glide = 1 - smooth(t / 0.4)
 			local ox = (man.from[level][1] - item.x) * glide
@@ -13866,7 +13991,12 @@ function Library._snowCap(gui, window, winObj)
 		man.blink -= dt
 		if man.blink < -0.16 then man.blink = rng:NextNumber(2.2, 5) end
 		local lid = man.blink < 0 and math.sin(-man.blink / 0.16 * math.pi) or 0
-		lid = math.max(lid, pulse(t, 1.45, 0.14), pulse(t, 1.68, 0.14))
+		lid = math.max(lid, pulse(t, 1.45, 0.14), pulse(t, 1.68, 0.14), joy * 0.82)
+		if man.nod then
+			man.nod += dt
+			lid = math.max(lid, pulse(man.nod, 0, 0.22))
+			if man.nod > 0.22 then man.nod = nil end
+		end
 
 		local hx, hy = head.x + shift[3][1], head.y + shift[3][2]
 		for _, entry in ipairs(man.face) do
@@ -13920,7 +14050,7 @@ function Library._snowCap(gui, window, winObj)
 		local ox, oy = shift[2][1], shift[2][2]
 		local stretch = 1 + math.clamp(math.abs(man.armSpeed) * 0.008, 0, 0.05)
 		man.pose(man.right, 1, 0.15 + idle + startled * 0.95 + shiver + man.arm * 0.95, grow * stretch, ox, oy - happy * 2)
-		man.pose(man.left, -1, 0.15 + idle * 0.8 + startled * 0.95 - shiver - lean * 0.22, grow, ox, oy)
+		man.pose(man.left, -1, 0.15 + idle * 0.8 + startled * 0.95 - shiver - lean * 0.22 + joy * (0.95 - math.sin(t * 6) * 0.18), grow, ox, oy)
 
 		if not man.puffed and t >= 0.12 then
 			man.puffed = true
@@ -13931,6 +14061,7 @@ function Library._snowCap(gui, window, winObj)
 			man.gasped = true
 			burst(head.x, head.y - head.radius, 12, 190)
 		end
+		if man.magic then stepMagic(man, dt) end
 	end
 
 	local debris, crumbling, grains = {}, {}, {}
@@ -14156,6 +14287,19 @@ function Library._snowCap(gui, window, winObj)
 				animate(man, dt)
 			end
 		end
+		if tap then
+			local item = tap.item
+			local moved = pointer(touch) - tap.from
+			if not item.man then
+				tap = nil
+			elseif moved.Magnitude > 7 or os.clock() - tap.began > 0.28 then
+				tap = nil
+				disbandMan(item.man)
+				local index = table.find(rest, item)
+				if index then table.remove(rest, index) end
+				hold(item)
+			end
+		end
 		local hit, item = resting()
 		if hit then
 			local head = hit.balls[3]
@@ -14178,6 +14322,19 @@ function Library._snowCap(gui, window, winObj)
 	end)
 
 	local function release()
+		if tap then
+			local man = tap.item.man
+			tap = nil
+			if man and man.age > 2.4 and not man.magic then
+				local now = os.clock()
+				man.taps = (now - (man.tapped or 0) < 0.8) and man.taps + 1 or 1
+				man.tapped, man.nod = now, 0
+				if man.taps >= 3 then
+					man.taps = 0
+					startMagic(man)
+				end
+			end
+		end
 		if not (ball and ball.held) then return end
 		local item = ball
 		item.held = false
