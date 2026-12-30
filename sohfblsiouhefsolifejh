@@ -13933,7 +13933,7 @@ function Library._snowCap(gui, window, winObj)
 		end
 	end
 
-	local debris, crumbling = {}, {}
+	local debris, crumbling, grains = {}, {}, {}
 
 	local function throw(objects, x, y, vx, vy, spin, height, life)
 		local parts = {}
@@ -13947,45 +13947,67 @@ function Library._snowCap(gui, window, winObj)
 		return debris[#debris]
 	end
 
-	local function clump(x, y, radius, vx, vy, lift)
-		local objects = {}
-		local size = radius * 2.18
-		if art.base and art.shade then
-			for n, content in ipairs({ art.base, art.shade }) do
-				local label = Instance.new("ImageLabel")
-				label.AnchorPoint = Vector2.new(0.5, 0.5)
-				label.BackgroundTransparency = 1
-				label.ZIndex = Z + 13 + n
-				label.ImageContent = content
-				label.Size = UDim2.fromOffset(size, size)
-				label.Position = at(x, y)
-				label.Parent = sky
-				objects[n] = label
-			end
-			objects[1].Rotation = rng:NextNumber(0, 360)
-		else
-			objects[1] = tint(make({ AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(radius * 2, radius * 2),
-				Position = at(x, y), ZIndex = Z + 14 }, sky, true), WHITE, SHADE, 70)
-		end
-		local piece = throw(objects, x, y, vx, vy, rng:NextNumber(-5, 5), radius * 0.55, rng:NextNumber(3.2, 5))
-		piece.snow, piece.radius, piece.lift = true, radius, lift
-	end
-
+	-- a ball falls apart into the same small dots the falling snow is made of
 	local function crumble(item, pushX, pushY)
 		local r = item.radius
-		local amount = math.clamp(math.floor(r * 0.65), 7, 16)
+		local amount = math.clamp(math.floor(r * r * 0.55), 60, 170)
 		for i = 1, amount do
-			local angle = i / amount * math.pi * 2 + rng:NextNumber(-0.4, 0.4)
-			local out = math.sqrt(rng:NextNumber(0.05, 1))
-			local dx, dy = math.cos(angle) * out * r * 0.7, math.sin(angle) * out * r * 0.7
-			local size = r * rng:NextNumber(0.2, 0.42) * (i <= 2 and 1.35 or 1)
-			clump(item.x + dx, item.y + dy, size,
-				dx * rng:NextNumber(3, 6) + pushX * rng:NextNumber(0.2, 0.55),
-				dy * 3 - rng:NextNumber(10, 120) + pushY * 0.12,
-				rng:NextNumber(0, r * 0.45))
+			local out = math.sqrt((i - 0.5) / amount) * r * 0.95
+			local angle = i * 2.39996
+			local dx, dy = math.cos(angle) * out, math.sin(angle) * out
+			local size = rng:NextInteger(3, 5)
+			local shade = math.clamp((dx + dy * 1.4) / (r * 2) + 0.35 + rng:NextNumber(-0.15, 0.15), 0, 1)
+			local frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(size, size),
+				Position = at(item.x + dx, item.y + dy), BackgroundColor3 = WHITE:Lerp(SHADE, shade), ZIndex = Z + 14 }, sky, true)
+			grains[#grains + 1] = {
+				frame = frame, x = item.x + dx, y = item.y + dy, size = size, age = 0,
+				vx = dx * rng:NextNumber(0.5, 4) + pushX * rng:NextNumber(0, 0.45) + rng:NextNumber(-18, 18),
+				vy = dy * rng:NextNumber(0.5, 2.5) - rng:NextNumber(0, 75) + pushY * rng:NextNumber(0, 0.12),
+				heap = rng:NextNumber(0, 1), centre = item.x, spread = r * 2.4, tall = r * 0.8,
+				life = rng:NextNumber(2.8, 4.8),
+			}
 		end
-		burst(item.x, item.y, math.floor(r * 1.2), 130 + r * 4)
+		burst(item.x, item.y, math.floor(r), 130 + r * 4)
 		item.frame:Destroy()
+	end
+
+	local function stepGrains(dt)
+		for i = #grains, 1, -1 do
+			local grain = grains[i]
+			grain.age += dt
+			if not grain.still then
+				grain.vy += 700 * dt
+				grain.vx *= 1 - math.min(dt * 1.2, 0.5)
+				grain.x += grain.vx * dt
+				grain.y += grain.vy * dt
+			end
+			local top = surfaceY(grain.x)
+			if top then
+				local heap = grain.heap * grain.tall * math.max(1 - math.abs(grain.x - grain.centre) / grain.spread, 0)
+				local floor = top - heap
+				if not grain.still then
+					if grain.vy > 0 and grain.y >= floor and grain.y - grain.vy * dt < floor + 16 then
+						grain.y, grain.still = floor, true
+					end
+				else
+					grain.y += math.clamp(floor - grain.y, -20 * dt, 120 * dt)
+				end
+			else
+				grain.still = false
+			end
+			local melt = math.clamp((grain.age - grain.life) / 1.2, 0, 1)
+			if melt >= 1 or grain.y > window.AbsoluteSize.Y + 200 then
+				if melt >= 1 and i % 6 == 0 then
+					local _, column = surfaceY(grain.x)
+					if column then deposit(column, grain.size * 0.8) end
+				end
+				grain.frame:Destroy()
+				table.remove(grains, i)
+			else
+				grain.frame.Position = at(grain.x, grain.y + melt * grain.heap * grain.tall)
+				if melt > 0 then grain.frame.BackgroundTransparency = melt end
+			end
+		end
 	end
 
 	local function collapse(man, pushX, pushY)
@@ -14057,6 +14079,7 @@ function Library._snowCap(gui, window, winObj)
 	end
 
 	local function stepDebris(dt)
+		stepGrains(dt)
 		for i = #crumbling, 1, -1 do
 			local entry = crumbling[i]
 			local item = entry.item
@@ -14084,12 +14107,11 @@ function Library._snowCap(gui, window, winObj)
 			end
 			local top = surfaceY(piece.x)
 			if top then
-				local floor = top - piece.height - (piece.lift or 0)
+				local floor = top - piece.height
 				if not piece.still and piece.vy > 0 and piece.y >= floor and piece.y - piece.vy * dt < floor + 14 then
 					piece.y = floor
 					piece.bounces += 1
 					if piece.bounces < 3 and piece.vy > 110 then
-						if piece.snow and piece.bounces == 1 then burst(piece.x, floor, 2, 70) end
 						piece.vy, piece.vx, piece.spin = -piece.vy * 0.22, piece.vx * 0.45, piece.spin * 0.4
 					else
 						piece.still = true
@@ -14102,29 +14124,20 @@ function Library._snowCap(gui, window, winObj)
 			end
 
 			local melt = math.clamp((piece.age - piece.life) / 1.3, 0, 1)
-			local scale = 1 - melt * 0.6
 			local sink = melt * piece.height * 1.6
 			local cos, sin = math.cos(piece.angle), math.sin(piece.angle)
-			for n, part in ipairs(piece.parts) do
+			for _, part in ipairs(piece.parts) do
 				local object = part.object
 				object.Position = at(piece.x + part.dx * cos - part.dy * sin, piece.y + part.dx * sin + part.dy * cos + sink)
-				if not (piece.snow and n == 2) then object.Rotation = part.turn + math.deg(piece.angle) end
+				object.Rotation = part.turn + math.deg(piece.angle)
 				if object:IsA("ImageLabel") then
 					object.ImageTransparency = melt
 				else
 					object.BackgroundTransparency = melt
 				end
-				if piece.snow then
-					local size = piece.radius * (object:IsA("ImageLabel") and 2.18 or 2) * scale
-					object.Size = UDim2.fromOffset(size, size)
-				end
 			end
 
 			if melt >= 1 or piece.y > window.AbsoluteSize.Y + 200 then
-				if piece.snow and melt >= 1 then
-					local _, column = surfaceY(piece.x)
-					if column then deposit(column, piece.radius * 0.35) end
-				end
 				for _, part in ipairs(piece.parts) do part.object:Destroy() end
 				table.remove(debris, i)
 			end
