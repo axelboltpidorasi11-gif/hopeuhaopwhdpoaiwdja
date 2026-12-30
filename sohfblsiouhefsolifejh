@@ -13950,24 +13950,24 @@ function Library._snowCap(gui, window, winObj)
 	-- a ball falls apart into the same small dots the falling snow is made of
 	local function crumble(item, pushX, pushY)
 		local r = item.radius
-		local amount = math.clamp(math.floor(r * r * 0.55), 60, 170)
+		local amount = math.clamp(math.floor(r * r * 1.2), 130, 360)
 		for i = 1, amount do
 			local out = math.sqrt((i - 0.5) / amount) * r * 0.95
 			local angle = i * 2.39996
 			local dx, dy = math.cos(angle) * out, math.sin(angle) * out
-			local size = rng:NextInteger(3, 5)
+			local size = rng:NextNumber() < 0.6 and 2 or 1
 			local shade = math.clamp((dx + dy * 1.4) / (r * 2) + 0.35 + rng:NextNumber(-0.15, 0.15), 0, 1)
 			local frame = make({ AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(size, size),
-				Position = at(item.x + dx, item.y + dy), BackgroundColor3 = WHITE:Lerp(SHADE, shade), ZIndex = Z + 14 }, sky, true)
+				Position = at(item.x + dx, item.y + dy), BackgroundColor3 = WHITE:Lerp(SHADE, shade), ZIndex = Z + 14 }, sky)
 			grains[#grains + 1] = {
 				frame = frame, x = item.x + dx, y = item.y + dy, size = size, age = 0,
+				wait = math.clamp((r - dy) / (r * 2), 0, 1) * rng:NextNumber(0, 0.22),
 				vx = dx * rng:NextNumber(0.5, 4) + pushX * rng:NextNumber(0, 0.45) + rng:NextNumber(-18, 18),
 				vy = dy * rng:NextNumber(0.5, 2.5) - rng:NextNumber(0, 75) + pushY * rng:NextNumber(0, 0.12),
 				heap = rng:NextNumber(0, 1), centre = item.x, spread = r * 2.4, tall = r * 0.8,
 				life = rng:NextNumber(2.8, 4.8),
 			}
 		end
-		burst(item.x, item.y, math.floor(r), 130 + r * 4)
 		item.frame:Destroy()
 	end
 
@@ -13975,7 +13975,7 @@ function Library._snowCap(gui, window, winObj)
 		for i = #grains, 1, -1 do
 			local grain = grains[i]
 			grain.age += dt
-			if not grain.still then
+			if not grain.still and grain.age >= grain.wait then
 				grain.vy += 700 * dt
 				grain.vx *= 1 - math.min(dt * 1.2, 0.5)
 				grain.x += grain.vx * dt
@@ -13997,9 +13997,9 @@ function Library._snowCap(gui, window, winObj)
 			end
 			local melt = math.clamp((grain.age - grain.life) / 1.2, 0, 1)
 			if melt >= 1 or grain.y > window.AbsoluteSize.Y + 200 then
-				if melt >= 1 and i % 6 == 0 then
+				if melt >= 1 and i % 14 == 0 then
 					local _, column = surfaceY(grain.x)
-					if column then deposit(column, grain.size * 0.8) end
+					if column then deposit(column, grain.size * 2) end
 				end
 				grain.frame:Destroy()
 				table.remove(grains, i)
@@ -14043,7 +14043,6 @@ function Library._snowCap(gui, window, winObj)
 			crumbling[#crumbling + 1] = { item = item, delay = (3 - level) * 0.11, age = 0,
 				x = pushX * (level == 1 and 0.5 or 1) + side * 20 * (level - 1), y = pushY }
 		end
-		burst(head.x, head.y, 20, 240)
 		local _, column = surfaceY(math.clamp(low.x, 0, math.max(width, 0)))
 		if column then deposit(column, low.radius * 0.8) end
 	end
